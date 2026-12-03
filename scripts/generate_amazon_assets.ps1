@@ -1,434 +1,463 @@
-Add-Type -AssemblyName System.Drawing
+﻿Add-Type -AssemblyName System.Drawing
 
-$assetsDir = "amazon_store_assets"
+$assetsDir = "e:\Coding\BarRoomTrivia\amazon_store_assets"
 if (-not (Test-Path $assetsDir)) {
     New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
 }
 
-$logoPath = "assets/images/app_logo.png"
+$logoPath = "e:\Coding\BarRoomTrivia\assets\images\app_logo.png"
 $logoImg = [System.Drawing.Image]::FromFile($logoPath)
 
-# Color palette matching Bar Rooms Trivia
-$cDarkBg = [System.Drawing.Color]::FromArgb(255, 13, 15, 23)
-$cCardBg = [System.Drawing.Color]::FromArgb(255, 26, 31, 46)
-$cCardElevated = [System.Drawing.Color]::FromArgb(255, 34, 40, 60)
+function New-RoundedRectPath {
+    param([float]$x, [float]$y, [float]$w, [float]$h, [float]$r)
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d = $r * 2
+    $path.AddArc($x, $y, $d, $d, 180, 90)
+    $path.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $path.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+    $path.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $path.CloseFigure()
+    return $path
+}
+
+function Fill-RoundedRect {
+    param($g, $brush, [float]$x, [float]$y, [float]$w, [float]$h, [float]$r)
+    $p = New-RoundedRectPath $x $y $w $h $r
+    $g.FillPath($brush, $p)
+    $p.Dispose()
+}
+
+function Draw-RoundedRect {
+    param($g, $pen, [float]$x, [float]$y, [float]$w, [float]$h, [float]$r)
+    $p = New-RoundedRectPath $x $y $w $h $r
+    $g.DrawPath($pen, $p)
+    $p.Dispose()
+}
+
+function Draw-SoftGlow {
+    param($g, [int]$cx, [int]$cy, [int]$radius, [int]$r, [int]$gr, [int]$b, [int]$maxAlpha)
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $path.AddEllipse($cx - $radius, $cy - $radius, $radius * 2, $radius * 2)
+    $pgb = New-Object System.Drawing.Drawing2D.PathGradientBrush($path)
+    $pgb.CenterColor = [System.Drawing.Color]::FromArgb($maxAlpha, $r, $gr, $b)
+    $pgb.SurroundColors = @([System.Drawing.Color]::FromArgb(0, $r, $gr, $b))
+    $g.FillEllipse($pgb, $cx - $radius, $cy - $radius, $radius * 2, $radius * 2)
+    $pgb.Dispose()
+    $path.Dispose()
+}
+
+function Draw-DarkGradientBg {
+    param($g, [int]$w, [int]$h)
+    $p1 = New-Object System.Drawing.Point(0, 0)
+    $p2 = New-Object System.Drawing.Point($w, $h)
+    $c1 = [System.Drawing.Color]::FromArgb(255, 9, 12, 22)
+    $c2 = [System.Drawing.Color]::FromArgb(255, 18, 24, 42)
+    $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush($p1, $p2, $c1, $c2)
+    $g.FillRectangle($bg, 0, 0, $w, $h)
+    $bg.Dispose()
+}
+
+function Draw-RoundedLogo {
+    param($g, $img, [float]$x, [float]$y, [float]$size, [float]$radius)
+    $state = $g.Save()
+    $clip = New-RoundedRectPath $x $y $size $size $radius
+    $g.SetClip($clip)
+    $g.DrawImage($img, $x, $y, $size, $size)
+    $g.Restore($state)
+    $clip.Dispose()
+}
+
+function Draw-FakeQr {
+    param($g, [float]$x, [float]$y, [float]$size)
+    $white = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+    $black = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 12, 14, 20))
+    Fill-RoundedRect $g $white $x $y $size $size 10
+    $pad = [int]($size * 0.1)
+    $inner = $size - ($pad * 2)
+    $cells = 11
+    $cell = $inner / $cells
+    $ox = $x + $pad
+    $oy = $y + $pad
+    $corners = @(@(0,0), @(8,0), @(0,8))
+    foreach ($c in $corners) {
+        $g.FillRectangle($black, $ox + $c[0]*$cell, $oy + $c[1]*$cell, $cell*3, $cell*3)
+        $g.FillRectangle($white, $ox + ($c[0]+0.5)*$cell, $oy + ($c[1]+0.5)*$cell, $cell*2, $cell*2)
+        $g.FillRectangle($black, $ox + ($c[0]+1)*$cell, $oy + ($c[1]+1)*$cell, $cell, $cell)
+    }
+    $pattern = @(
+        @(4,0),@(6,0),@(4,2),@(5,2),@(6,1),@(4,4),@(5,4),@(7,4),@(9,4),@(10,4),
+        @(1,4),@(2,5),@(4,5),@(6,5),@(8,5),@(10,5),@(0,6),@(2,6),@(5,6),@(7,6),@(9,6),
+        @(4,7),@(6,7),@(8,7),@(10,7),@(4,8),@(5,8),@(7,8),@(9,8),@(5,9),@(6,9),@(8,9),@(10,9),
+        @(4,10),@(7,10),@(8,10),@(10,10)
+    )
+    foreach ($pt in $pattern) {
+        $g.FillRectangle($black, $ox + $pt[0]*$cell, $oy + $pt[1]*$cell, $cell*0.92, $cell*0.92)
+    }
+    $white.Dispose()
+    $black.Dispose()
+}
+
+# Palette
 $cCyan = [System.Drawing.Color]::FromArgb(255, 0, 229, 255)
-$cPink = [System.Drawing.Color]::FromArgb(255, 255, 46, 99)
-$cYellow = [System.Drawing.Color]::FromArgb(255, 255, 230, 0)
+$cYellow = [System.Drawing.Color]::FromArgb(255, 255, 214, 0)
+$cPink = [System.Drawing.Color]::FromArgb(255, 255, 46, 122)
 $cGreen = [System.Drawing.Color]::FromArgb(255, 0, 230, 118)
-$cWhite = [System.Drawing.Color]::FromArgb(255, 255, 255, 255)
-$cGray = [System.Drawing.Color]::FromArgb(255, 160, 174, 192)
+$cBlue = [System.Drawing.Color]::FromArgb(255, 41, 121, 255)
+$cPurple = [System.Drawing.Color]::FromArgb(255, 156, 100, 255)
+$cWhite = [System.Drawing.Color]::White
+$cMuted = [System.Drawing.Color]::FromArgb(255, 168, 182, 206)
+$cCard = [System.Drawing.Color]::FromArgb(235, 20, 26, 44)
+$cCardElev = [System.Drawing.Color]::FromArgb(245, 26, 34, 56)
 
-$fHeader = New-Object System.Drawing.Font('Segoe UI', 36, [System.Drawing.FontStyle]::Bold)
-$fSub = New-Object System.Drawing.Font('Segoe UI', 18, [System.Drawing.FontStyle]::Regular)
-$fCardTitle = New-Object System.Drawing.Font('Segoe UI', 26, [System.Drawing.FontStyle]::Bold)
-$fCardBody = New-Object System.Drawing.Font('Segoe UI', 20, [System.Drawing.FontStyle]::Regular)
-$fSmall = New-Object System.Drawing.Font('Segoe UI', 14, [System.Drawing.FontStyle]::Bold)
+$bCyan = New-Object System.Drawing.SolidBrush($cCyan)
+$bYellow = New-Object System.Drawing.SolidBrush($cYellow)
+$bPink = New-Object System.Drawing.SolidBrush($cPink)
+$bGreen = New-Object System.Drawing.SolidBrush($cGreen)
+$bWhite = New-Object System.Drawing.SolidBrush($cWhite)
+$bMuted = New-Object System.Drawing.SolidBrush($cMuted)
+$bBlack = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 10, 12, 18))
+$bCard = New-Object System.Drawing.SolidBrush($cCard)
+$bCardElev = New-Object System.Drawing.SolidBrush($cCardElev)
+$bBorderSubtle = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(80, 255, 255, 255), 2)
+$pCyan = New-Object System.Drawing.Pen($cCyan, 3)
+$pYellow = New-Object System.Drawing.Pen($cYellow, 3)
+$pGreen = New-Object System.Drawing.Pen($cGreen, 3)
 
-# -------------------------------------------------------------
-# 1. Fire TV Screenshot 1 (1920x1080) - Live Question & TV Mode
-# -------------------------------------------------------------
-$bmp = New-Object System.Drawing.Bitmap(1920, 1080)
+# =============================================================
+# 1. FIRE TV APP ICON (1280 x 720 PNG) - REQUIRED BY AMAZON
+# =============================================================
+$bmp = New-Object System.Drawing.Bitmap(1280, 720)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
 $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
 
-$brushBg = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.Rectangle(0, 0, 1920, 1080)), [System.Drawing.Color]::FromArgb(255, 10, 12, 18), [System.Drawing.Color]::FromArgb(255, 20, 25, 38), 45
-$g.FillRectangle($brushBg, 0, 0, 1920, 1080)
+Draw-DarkGradientBg $g 1280 720
+Draw-SoftGlow $g 290 360 360 0 229 255 55
+Draw-SoftGlow $g 980 220 340 255 214 0 38
+Draw-SoftGlow $g 880 620 320 255 46 122 30
 
-$g.DrawImage($logoImg, 60, 40, 70, 70)
-$brushCyan = New-Object System.Drawing.SolidBrush($cCyan)
-$brushWhite = New-Object System.Drawing.SolidBrush($cWhite)
-$brushYellow = New-Object System.Drawing.SolidBrush($cYellow)
-$brushGray = New-Object System.Drawing.SolidBrush($cGray)
-$g.DrawString('BAR ROOMS TRIVIA', $fHeader, $brushWhite, 150, 45)
-$g.DrawString('ROUND 2 - QUESTION 4 OF 10 - SCIENCE AND TECHNOLOGY', $fSub, $brushCyan, 155, 95)
+$pFrame = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(100, 0, 229, 255), 3)
+Draw-RoundedRect $g $pFrame 28 28 1224 664 32
+$pFrame.Dispose()
 
-$penCyan = New-Object System.Drawing.Pen($cCyan, 3)
-$brushElev = New-Object System.Drawing.SolidBrush($cCardElevated)
-$g.FillRectangle($brushElev, 1600, 45, 260, 65)
-$g.DrawRectangle($penCyan, 1600, 45, 260, 65)
-$g.DrawString('TIME: 18s LEFT', (New-Object System.Drawing.Font('Segoe UI', 22, [System.Drawing.FontStyle]::Bold)), $brushYellow, 1625, 56)
+$pLogoGlow = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(190, 0, 229, 255), 5)
+Draw-RoundedLogo $g $logoImg 105 170 380 56
+Draw-RoundedRect $g $pLogoGlow 105 170 380 380 56
+$pLogoGlow.Dispose()
 
-$brushCard = New-Object System.Drawing.SolidBrush($cCardBg)
-$penCard = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 45, 55, 80), 2)
-$g.FillRectangle($brushCard, 60, 150, 1800, 360)
-$g.DrawRectangle($penCard, 60, 150, 1800, 360)
+$bPillBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(40, 0, 229, 255))
+$pPill = New-Object System.Drawing.Pen($cCyan, 2)
+Fill-RoundedRect $g $bPillBg 540 165 370 46 23
+Draw-RoundedRect $g $pPill 540 165 370 46 23
+$g.DrawString('LIVE MULTIPLAYER TV GAME', (New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Bold)), $bCyan, 566, 175)
+$bPillBg.Dispose(); $pPill.Dispose()
 
-$g.FillRectangle((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 40, 20, 70))), 100, 185, 320, 40)
-$g.DrawRectangle((New-Object System.Drawing.Pen($cPink, 2)), 100, 185, 320, 40)
-$g.DrawString('SCIENCE AND TECHNOLOGY', $fSmall, (New-Object System.Drawing.SolidBrush($cPink)), 115, 193)
+$g.DrawString('BAR ROOMS', (New-Object System.Drawing.Font('Segoe UI', 74, [System.Drawing.FontStyle]::Bold)), $bWhite, 530, 225)
+$g.DrawString('TRIVIA', (New-Object System.Drawing.Font('Segoe UI', 84, [System.Drawing.FontStyle]::Bold)), $bYellow, 530, 325)
+$g.DrawString('Scan QR on Your Phone  •  Play Together on the Big Screen', (New-Object System.Drawing.Font('Segoe UI', 19, [System.Drawing.FontStyle]::Bold)), $bMuted, 538, 468)
 
-$qText = 'What chemical element has the atomic symbol Au on the periodic table?'
-$g.DrawString($qText, (New-Object System.Drawing.Font('Segoe UI', 34, [System.Drawing.FontStyle]::Bold)), $brushWhite, (New-Object System.Drawing.RectangleF(100, 260, 1720, 200)))
-
-$optColors = @($cCyan, $cPink, $cYellow, $cGreen)
-$optLetters = @('A', 'B', 'C', 'D')
-$optTexts = @('Gold', 'Silver', 'Argon', 'Platinum')
-$coords = @(
-    @{ X = 60; Y = 550 },
-    @{ X = 980; Y = 550 },
-    @{ X = 60; Y = 780 },
-    @{ X = 980; Y = 780 }
+$chips = @(
+    @{ Text='20+ GENRES'; Color=$cCyan; X=538; W=165 },
+    @{ Text='NO PHONE APP'; Color=$cGreen; X=718; W=190 },
+    @{ Text='LIVE LEADERBOARD'; Color=$cYellow; X=923; W=235 }
 )
-
-for ($i = 0; $i -lt 4; $i++) {
-    $c = $coords[$i]
-    $clr = $optColors[$i]
-    $g.FillRectangle($brushCard, $c.X, $c.Y, 880, 190)
-    $g.DrawRectangle((New-Object System.Drawing.Pen($clr, 2.5)), $c.X, $c.Y, 880, 190)
-    
-    $g.FillRectangle((New-Object System.Drawing.SolidBrush($clr)), ($c.X + 25), ($c.Y + 25), 65, 65)
-    $g.DrawString($optLetters[$i], (New-Object System.Drawing.Font('Segoe UI', 28, [System.Drawing.FontStyle]::Bold)), (New-Object System.Drawing.SolidBrush([System.Drawing.Color]::Black)), ($c.X + 40), ($c.Y + 30))
-    $g.DrawString($optTexts[$i], (New-Object System.Drawing.Font('Segoe UI', 28, [System.Drawing.FontStyle]::Bold)), $brushWhite, ($c.X + 115), ($c.Y + 35))
+foreach ($ch in $chips) {
+    $cb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(30, $ch.Color.R, $ch.Color.G, $ch.Color.B))
+    $cp = New-Object System.Drawing.Pen($ch.Color, 2)
+    $ct = New-Object System.Drawing.SolidBrush($ch.Color)
+    Fill-RoundedRect $g $cb $ch.X 522 $ch.W 44 12
+    Draw-RoundedRect $g $cp $ch.X 522 $ch.W 44 12
+    $g.DrawString($ch.Text, (New-Object System.Drawing.Font('Segoe UI', 13, [System.Drawing.FontStyle]::Bold)), $ct, ($ch.X + 18), 533)
+    $cb.Dispose(); $cp.Dispose(); $ct.Dispose()
 }
 
-$g.FillRectangle($brushElev, 60, 995, 1800, 60)
-$g.DrawString('JOIN ON YOUR PHONE: Visit barroomstrivia.com  |  Room Code: TRIV  |  Instant Live Scoring', $fSub, $brushWhite, 420, 1008)
-
 $g.Dispose()
-$bmp.Save("$assetsDir/fire_tv_screenshot_1.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Save("$assetsDir\fire_tv_app_icon_1280x720.png", [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
-Write-Host 'Created fire_tv_screenshot_1.png'
+Write-Host "Saved fire_tv_app_icon_1280x720.png"
 
-# -------------------------------------------------------------
-# 2. Fire TV Screenshot 2 (1920x1080) - Live TV Leaderboard
-# -------------------------------------------------------------
+# =============================================================
+# 2. FIRE TV BACKGROUND IMAGE (1920 x 1080 PNG) - CLEAN CATALOG BACKDROP
+# =============================================================
 $bmp = New-Object System.Drawing.Bitmap(1920, 1080)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-$g.FillRectangle($brushBg, 0, 0, 1920, 1080)
+$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
 
-$g.DrawImage($logoImg, 60, 40, 70, 70)
-$g.DrawString('BAR ROOMS TRIVIA', $fHeader, $brushWhite, 150, 45)
-$g.DrawString('ROUND 2 COMPLETED - LIVE LEADERBOARD', $fSub, $brushYellow, 155, 95)
+Draw-DarkGradientBg $g 1920 1080
+Draw-SoftGlow $g 1480 340 520 0 229 255 48
+Draw-SoftGlow $g 1520 760 440 255 214 0 34
+Draw-SoftGlow $g 420 880 460 156 100 255 28
+
+$pGrid = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(18, 0, 229, 255), 2)
+for ($rx = 1100; $rx -le 1880; $rx += 110) {
+    $g.DrawLine($pGrid, $rx, 0, $rx - 180, 1080)
+}
+$pGrid.Dispose()
+
+$pSubtleHalo = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(85, 0, 229, 255), 4)
+Draw-RoundedLogo $g $logoImg 1360 320 380 64
+Draw-RoundedRect $g $pSubtleHalo 1360 320 380 380 64
+$pSubtleHalo.Dispose()
+
+$g.Dispose()
+$bmp.Save("$assetsDir\fire_tv_background_1920x1080.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Dispose()
+Write-Host "Saved fire_tv_background_1920x1080.png"
+
+# =============================================================
+# 3. FEATURED CONTENT LOGO (640 x 260 TRANSPARENT PNG)
+# =============================================================
+$bmp = New-Object System.Drawing.Bitmap(640, 260)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+$g.Clear([System.Drawing.Color]::Transparent)
+
+Draw-RoundedLogo $g $logoImg 20 35 190 36
+Draw-RoundedRect $g $pCyan 20 35 190 190 36
+
+$bShadow = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(190, 0, 0, 0))
+$fTop = New-Object System.Drawing.Font('Segoe UI', 44, [System.Drawing.FontStyle]::Bold)
+$fBot = New-Object System.Drawing.Font('Segoe UI', 56, [System.Drawing.FontStyle]::Bold)
+$g.DrawString('BAR ROOMS', $fTop, $bShadow, 232, 46)
+$g.DrawString('BAR ROOMS', $fTop, $bWhite, 228, 42)
+$g.DrawString('TRIVIA', $fBot, $bShadow, 232, 118)
+$g.DrawString('TRIVIA', $fBot, $bCyan, 228, 114)
+$bShadow.Dispose(); $fTop.Dispose(); $fBot.Dispose()
+
+$g.Dispose()
+$bmp.Save("$assetsDir\featured_content_logo.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Dispose()
+Write-Host "Saved featured_content_logo.png"
+
+# =============================================================
+# 4. FIRE TV SCREENSHOT 1 (1920 x 1080) - LIVE TRIVIA STAGE
+# =============================================================
+$bmp = New-Object System.Drawing.Bitmap(1920, 1080)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+
+Draw-DarkGradientBg $g 1920 1080
+Draw-SoftGlow $g 450 200 420 0 229 255 32
+Draw-SoftGlow $g 1550 850 380 156 100 255 28
+
+Draw-RoundedLogo $g $logoImg 710 28 54 12
+$g.DrawString('BAR ROOMS TRIVIA', (New-Object System.Drawing.Font('Segoe UI', 30, [System.Drawing.FontStyle]::Bold)), $bWhite, 780, 30)
+
+Fill-RoundedRect $g $bCard 48 110 1200 920 28
+Draw-RoundedRect $g $bBorderSubtle 48 110 1200 920 28
+
+$bCatBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(45, 156, 100, 255))
+$pCat = New-Object System.Drawing.Pen($cPurple, 2)
+Fill-RoundedRect $g $bCatBg 88 150 340 48 24
+Draw-RoundedRect $g $pCat 88 150 340 48 24
+$bPurple = New-Object System.Drawing.SolidBrush($cPurple)
+$g.DrawString('SCIENCE & TECHNOLOGY', (New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Bold)), $bPurple, 118, 161)
+$bCatBg.Dispose(); $pCat.Dispose(); $bPurple.Dispose()
+
+$bDiffBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(35, 0, 229, 255))
+$pDiff = New-Object System.Drawing.Pen($cCyan, 2)
+Fill-RoundedRect $g $bDiffBg 446 150 180 48 24
+Draw-RoundedRect $g $pDiff 446 150 180 48 24
+$g.DrawString('STANDARD', (New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Bold)), $bCyan, 476, 161)
+$bDiffBg.Dispose(); $pDiff.Dispose()
+
+$pRingBg = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(50, 255, 255, 255), 10)
+$pRingFg = New-Object System.Drawing.Pen($cCyan, 10)
+$g.DrawEllipse($pRingBg, 1070, 140, 130, 130)
+$g.DrawArc($pRingFg, 1070, 140, 130, 130, -90, 295)
+$g.DrawString('16', (New-Object System.Drawing.Font('Segoe UI', 38, [System.Drawing.FontStyle]::Bold)), $bWhite, 1102, 168)
+$g.DrawString('SEC', (New-Object System.Drawing.Font('Segoe UI', 12, [System.Drawing.FontStyle]::Bold)), $bCyan, 1118, 228)
+$pRingBg.Dispose(); $pRingFg.Dispose()
+
+$g.DrawString('ROUND 2  •  QUESTION 4 / 10', (New-Object System.Drawing.Font('Segoe UI', 18, [System.Drawing.FontStyle]::Bold)), $bYellow, 88, 250)
+$qRect = New-Object System.Drawing.RectangleF(88, 305, 1100, 220)
+$g.DrawString('What chemical element has the atomic symbol "Au" on the periodic table?', (New-Object System.Drawing.Font('Segoe UI', 40, [System.Drawing.FontStyle]::Bold)), $bWhite, $qRect)
+
+$opts = @(
+    @{ L='A'; T='Gold';     C=$cPink;   X=88;  Y=560; DarkText=$false },
+    @{ L='B'; T='Silver';   C=$cBlue;   X=662; Y=560; DarkText=$false },
+    @{ L='C'; T='Argon';    C=$cYellow; X=88;  Y=780; DarkText=$true  },
+    @{ L='D'; T='Platinum'; C=$cGreen;  X=662; Y=780; DarkText=$false }
+)
+foreach ($o in $opts) {
+    $ob = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(36, $o.C.R, $o.C.G, $o.C.B))
+    $op = New-Object System.Drawing.Pen($o.C, 3)
+    $badgeBr = New-Object System.Drawing.SolidBrush($o.C)
+    Fill-RoundedRect $g $ob $o.X $o.Y 546 185 22
+    Draw-RoundedRect $g $op $o.X $o.Y 546 185 22
+    Fill-RoundedRect $g $badgeBr ($o.X + 24) ($o.Y + 52) 78 78 18
+    $lblBrush = if ($o.DarkText) { $bBlack } else { $bWhite }
+    $g.DrawString($o.L, (New-Object System.Drawing.Font('Segoe UI', 32, [System.Drawing.FontStyle]::Bold)), $lblBrush, ($o.X + 46), ($o.Y + 62))
+    $g.DrawString($o.T, (New-Object System.Drawing.Font('Segoe UI', 32, [System.Drawing.FontStyle]::Bold)), $bWhite, ($o.X + 124), ($o.Y + 64))
+    $ob.Dispose(); $op.Dispose(); $badgeBr.Dispose()
+}
+
+Fill-RoundedRect $g $bCard 1280 110 592 260 26
+Draw-RoundedRect $g $pCyan 1280 110 592 260 26
+$g.DrawString('SCAN TO PLAY', (New-Object System.Drawing.Font('Segoe UI', 18, [System.Drawing.FontStyle]::Bold)), $bCyan, 1485, 128)
+Draw-FakeQr $g 1330 175 168
+$g.DrawString('ROOM CODE', (New-Object System.Drawing.Font('Segoe UI', 14, [System.Drawing.FontStyle]::Bold)), $bMuted, 1532, 200)
+$g.DrawString('TRIV', (New-Object System.Drawing.Font('Segoe UI', 48, [System.Drawing.FontStyle]::Bold)), $bYellow, 1528, 224)
+$g.DrawString('No App Download Required', (New-Object System.Drawing.Font('Segoe UI', 13, [System.Drawing.FontStyle]::Bold)), $bCyan, 1532, 308)
+
+Fill-RoundedRect $g $bCard 1280 398 592 632 26
+Draw-RoundedRect $g $bBorderSubtle 1280 398 592 632 26
+$g.DrawString('LIVE LEADERBOARD', (New-Object System.Drawing.Font('Segoe UI', 20, [System.Drawing.FontStyle]::Bold)), $bYellow, 1320, 428)
+
+$lbRows = @(
+    @('#1', 'TRIVIA KINGS',   '140 PTS', $cYellow),
+    @('#2', 'BAR CRAWLERS',   '120 PTS', [System.Drawing.Color]::Silver),
+    @('#3', 'BEER GENIUSES',  '100 PTS', [System.Drawing.Color]::FromArgb(255, 205, 127, 50)),
+    @('#4', 'HOP HEADS',      '90 PTS',  $cCyan),
+    @('#5', 'PUB HEROES',     '80 PTS',  $cCyan),
+    @('#6', 'QUIZ PRO QUO',   '70 PTS',  $cCyan),
+    @('#7', 'LAST ORDERS',    '60 PTS',  $cCyan)
+)
+$ly = 490
+foreach ($r in $lbRows) {
+    Fill-RoundedRect $g $bCardElev 1312 $ly 528 62 14
+    $rb = New-Object System.Drawing.SolidBrush($r[3])
+    $g.DrawString($r[0], (New-Object System.Drawing.Font('Segoe UI', 18, [System.Drawing.FontStyle]::Bold)), $rb, 1332, ($ly + 14))
+    $g.DrawString($r[1], (New-Object System.Drawing.Font('Segoe UI', 18, [System.Drawing.FontStyle]::Bold)), $bWhite, 1396, ($ly + 14))
+    $g.DrawString($r[2], (New-Object System.Drawing.Font('Segoe UI', 18, [System.Drawing.FontStyle]::Bold)), $rb, 1710, ($ly + 14))
+    $rb.Dispose()
+    $ly += 74
+}
+
+$g.Dispose()
+$bmp.Save("$assetsDir\fire_tv_screenshot_1.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Dispose()
+Write-Host "Saved fire_tv_screenshot_1.png"
+
+# =============================================================
+# 5. FIRE TV SCREENSHOT 2 (1920 x 1080) - ROUND WINNERS PODIUM
+# =============================================================
+$bmp = New-Object System.Drawing.Bitmap(1920, 1080)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+
+Draw-DarkGradientBg $g 1920 1080
+Draw-SoftGlow $g 960 320 520 255 214 0 42
+Draw-SoftGlow $g 340 820 400 0 229 255 32
+Draw-SoftGlow $g 1600 820 400 255 46 122 28
+
+Draw-RoundedLogo $g $logoImg 60 36 64 14
+$g.DrawString('BAR ROOMS TRIVIA', (New-Object System.Drawing.Font('Segoe UI', 30, [System.Drawing.FontStyle]::Bold)), $bWhite, 142, 38)
+$g.DrawString('ROUND 2 COMPLETED  •  TOP 3 LEADERS', (New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Bold)), $bYellow, 144, 86)
 
 $podiums = @(
-    @{ Name = 'TRIVIA KINGS'; Score = '140 PTS'; Badge = '1ST PLACE (+20 BONUS)'; X = 200; Y = 200; W = 460; H = 220; Color = $cYellow },
-    @{ Name = 'BAR CRAWLERS'; Score = '120 PTS'; Badge = '2ND PLACE'; X = 730; Y = 230; W = 460; H = 190; Color = [System.Drawing.Color]::Silver },
-    @{ Name = 'BEER GENIUSES'; Score = '100 PTS'; Badge = '3RD PLACE'; X = 1260; Y = 260; W = 460; H = 160; Color = [System.Drawing.Color]::FromArgb(255, 205, 127, 50) }
+    @{ Badge='1ST PLACE (+20 BONUS)'; Name='TRIVIA KINGS'; Score='140 PTS'; X=140; Y=175; W=520; H=230; C=$cYellow },
+    @{ Badge='2ND PLACE'; Name='BAR CRAWLERS'; Score='120 PTS'; X=700; Y=200; W=520; H=205; C=[System.Drawing.Color]::Silver },
+    @{ Badge='3RD PLACE'; Name='BEER GENIUSES'; Score='100 PTS'; X=1260; Y=220; W=520; H=185; C=[System.Drawing.Color]::FromArgb(255, 205, 127, 50) }
 )
-
 foreach ($p in $podiums) {
-    $penP = New-Object System.Drawing.Pen($p.Color, 3)
-    $g.FillRectangle($brushElev, $p.X, $p.Y, $p.W, $p.H)
-    $g.DrawRectangle($penP, $p.X, $p.Y, $p.W, $p.H)
-    $g.DrawString($p.Badge, $fCardTitle, (New-Object System.Drawing.SolidBrush($p.Color)), ($p.X + 30), ($p.Y + 25))
-    $g.DrawString($p.Name, (New-Object System.Drawing.Font('Segoe UI', 30, [System.Drawing.FontStyle]::Bold)), $brushWhite, ($p.X + 30), ($p.Y + 80))
-    $g.DrawString($p.Score, $fCardTitle, (New-Object System.Drawing.SolidBrush($cCyan)), ($p.X + 30), ($p.Y + 140))
+    $pb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(35, $p.C.R, $p.C.G, $p.C.B))
+    $pp = New-Object System.Drawing.Pen($p.C, 3)
+    $pt = New-Object System.Drawing.SolidBrush($p.C)
+    Fill-RoundedRect $g $pb $p.X $p.Y $p.W $p.H 24
+    Draw-RoundedRect $g $pp $p.X $p.Y $p.W $p.H 24
+    $g.DrawString($p.Badge, (New-Object System.Drawing.Font('Segoe UI', 17, [System.Drawing.FontStyle]::Bold)), $pt, ($p.X + 28), ($p.Y + 24))
+    $g.DrawString($p.Name, (New-Object System.Drawing.Font('Segoe UI', 30, [System.Drawing.FontStyle]::Bold)), $bWhite, ($p.X + 28), ($p.Y + 68))
+    $g.DrawString($p.Score, (New-Object System.Drawing.Font('Segoe UI', 28, [System.Drawing.FontStyle]::Bold)), $bCyan, ($p.X + 28), ($p.Y + 124))
+    $pb.Dispose(); $pp.Dispose(); $pt.Dispose()
 }
 
-$g.FillRectangle($brushCard, 200, 470, 1520, 470)
-$g.DrawRectangle($penCard, 200, 470, 1520, 470)
-$g.DrawString('FULL TABLE STANDINGS', $fCardTitle, $brushWhite, 240, 500)
+Fill-RoundedRect $g $bCard 140 450 1640 460 26
+Draw-RoundedRect $g $bBorderSubtle 140 450 1640 460 26
+$g.DrawString('FULL TABLE STANDINGS', (New-Object System.Drawing.Font('Segoe UI', 22, [System.Drawing.FontStyle]::Bold)), $bWhite, 185, 482)
 
-$tablePlayers = @(
-    @('4', 'PUB HEROES', '90 PTS', '7/10 Correct'),
-    @('5', 'HOP HEADS', '80 PTS', '6/10 Correct'),
-    @('6', 'THE SMART ALECS', '70 PTS', '5/10 Correct'),
-    @('7', 'QUIZ PRO QUO', '60 PTS', '5/10 Correct'),
-    @('8', 'LAST ORDERS', '50 PTS', '4/10 Correct')
+$rows2 = @(
+    @('#4', 'PUB HEROES',      '90 PTS', '7 / 10 Correct'),
+    @('#5', 'HOP HEADS',       '80 PTS', '6 / 10 Correct'),
+    @('#6', 'THE SMART ALECS', '70 PTS', '6 / 10 Correct'),
+    @('#7', 'QUIZ PRO QUO',    '60 PTS', '5 / 10 Correct'),
+    @('#8', 'LAST ORDERS',     '50 PTS', '4 / 10 Correct')
 )
-
-$tY = 560
-foreach ($row in $tablePlayers) {
-    $g.DrawString($row[0], $fSub, $brushCyan, 250, $tY)
-    $g.DrawString($row[1], $fSub, $brushWhite, 340, $tY)
-    $g.DrawString($row[2], $fSub, $brushYellow, 1000, $tY)
-    $g.DrawString($row[3], $fSub, $brushGray, 1350, $tY)
-    $g.DrawLine((New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 40, 48, 70), 1)), 240, ($tY + 45), 1680, ($tY + 45))
-    $tY += 60
+$ry = 548
+foreach ($row in $rows2) {
+    Fill-RoundedRect $g $bCardElev 180 $ry 1560 58 14
+    $g.DrawString($row[0], (New-Object System.Drawing.Font('Segoe UI', 18, [System.Drawing.FontStyle]::Bold)), $bCyan, 210, ($ry + 13))
+    $g.DrawString($row[1], (New-Object System.Drawing.Font('Segoe UI', 18, [System.Drawing.FontStyle]::Bold)), $bWhite, 300, ($ry + 13))
+    $g.DrawString($row[2], (New-Object System.Drawing.Font('Segoe UI', 18, [System.Drawing.FontStyle]::Bold)), $bYellow, 1180, ($ry + 13))
+    $g.DrawString($row[3], (New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Regular)), $bMuted, 1460, ($ry + 15))
+    $ry += 68
 }
 
-$g.FillRectangle($brushElev, 60, 995, 1800, 60)
-$g.DrawString('NEXT ROUND STARTING IN 15 SECONDS - GET READY!', $fSub, $brushYellow, 620, 1008)
+Fill-RoundedRect $g $bCardElev 520 945 880 78 22
+Draw-RoundedRect $g $pCyan 520 945 880 78 22
+$g.DrawString('NEXT ROUND STARTING IN  01:45  —  SCAN QR TO JOIN!', (New-Object System.Drawing.Font('Segoe UI', 20, [System.Drawing.FontStyle]::Bold)), $bCyan, 588, 968)
 
 $g.Dispose()
-$bmp.Save("$assetsDir/fire_tv_screenshot_2.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Save("$assetsDir\fire_tv_screenshot_2.png", [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
-Write-Host 'Created fire_tv_screenshot_2.png'
+Write-Host "Saved fire_tv_screenshot_2.png"
 
-# -------------------------------------------------------------
-# 3. Fire TV Screenshot 3 (1920x1080) - 30+ Genres Selection
-# -------------------------------------------------------------
+# =============================================================
+# 6. FIRE TV SCREENSHOT 3 (1920 x 1080) - 20+ GENRES & FITTED QR BANNER
+# =============================================================
 $bmp = New-Object System.Drawing.Bitmap(1920, 1080)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-$g.FillRectangle($brushBg, 0, 0, 1920, 1080)
+$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
 
-$g.DrawImage($logoImg, 60, 40, 70, 70)
-$g.DrawString('BAR ROOMS TRIVIA', $fHeader, $brushWhite, 150, 45)
-$g.DrawString('OVER 30 AUTHENTIC HUMAN-VERIFIED GENRES', $fSub, $brushCyan, 155, 95)
+Draw-DarkGradientBg $g 1920 1080
+Draw-SoftGlow $g 960 180 460 0 229 255 38
+Draw-SoftGlow $g 1640 880 340 0 230 118 28
 
-$genreSample = @(
+Draw-RoundedLogo $g $logoImg 60 36 64 14
+$g.DrawString('BAR ROOMS TRIVIA', (New-Object System.Drawing.Font('Segoe UI', 30, [System.Drawing.FontStyle]::Bold)), $bWhite, 142, 38)
+$g.DrawString('20+ AUTHENTIC HUMAN-VERIFIED TRIVIA GENRES  •  ZERO AI FILLER', (New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Bold)), $bCyan, 144, 86)
+
+$genres = @(
     'Homebrewing Beer', 'Beer, Wine & Spirits', 'Food & Culinary', 'Movies & Hollywood',
     'Pop Culture & Music', 'Rock & Roll Classics', '80s & 90s Nostalgia', 'Sitcoms & TV Dramas',
     'Video Games & Gaming', 'Comics & Superheroes', 'Science & Technology', 'Mind Benders & Riddles',
     'Classic Literature', 'Art & Architecture', 'Sports & Stadiums', 'World History',
-    'World Geography', 'Automotive & Racing', 'Wildlife & Nature', 'Mythology & Folklore',
-    'Health & Medicine', 'Astronomy & Space', 'Home Repair', 'Finance & Markets'
+    'World Geography', 'Automotive & Racing', 'Wildlife & Nature', 'Mythology & Folklore'
 )
-
-$gx = 60
-$gy = 170
-$colW = 425
-$rowH = 110
-
-for ($i = 0; $i -lt $genreSample.Length; $i++) {
+$accentCycle = @($cCyan, $cYellow, $cGreen, $cPink)
+for ($i = 0; $i -lt $genres.Length; $i++) {
     $col = $i % 4
     $row = [Math]::Floor($i / 4)
-    $x = $gx + ($col * 450)
-    $y = $gy + ($row * 130)
-
-    $g.FillRectangle($brushElev, $x, $y, $colW, $rowH)
-    $g.DrawRectangle((New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 50, 65, 95), 2)), $x, $y, $colW, $rowH)
-    $g.DrawString($genreSample[$i], (New-Object System.Drawing.Font('Segoe UI', 20, [System.Drawing.FontStyle]::Bold)), $brushWhite, ($x + 20), ($y + 35))
+    $x = 60 + ($col * 455)
+    $y = 148 + ($row * 130)
+    $ac = $accentCycle[$col]
+    $gp = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(120, $ac.R, $ac.G, $ac.B), 2)
+    Fill-RoundedRect $g $bCardElev $x $y 430 106 18
+    Draw-RoundedRect $g $gp $x $y 430 106 18
+    $g.DrawString($genres[$i], (New-Object System.Drawing.Font('Segoe UI', 21, [System.Drawing.FontStyle]::Bold)), $bWhite, ($x + 24), ($y + 34))
+    $gp.Dispose()
 }
 
-$g.FillRectangle($brushCard, 60, 970, 1800, 80)
-$g.DrawRectangle((New-Object System.Drawing.Pen($cCyan, 2)), 60, 970, 1800, 80)
-$g.DrawString('100% Human-Crafted Questions - Zero Repetitions - Designed for TVs, Bars, & Game Nights', $fSub, $brushCyan, 340, 995)
+Fill-RoundedRect $g $bCard 60 830 1800 180 24
+Draw-RoundedRect $g $pCyan 60 830 1800 180 24
+$g.DrawString('READY TO PLAY? SCAN THE QR CODE ON THE TV TO BUZZ IN NOW!', (New-Object System.Drawing.Font('Segoe UI', 24, [System.Drawing.FontStyle]::Bold)), $bCyan, 108, 868)
+$g.DrawString('Open your phone camera & point at the QR code  •  Instant join  •  No app download needed', (New-Object System.Drawing.Font('Segoe UI', 18, [System.Drawing.FontStyle]::Bold)), $bYellow, 108, 916)
+$g.DrawString('Compatible with Amazon Fire TV, Smart TVs, Projectors, Android Phones & iPhones', (New-Object System.Drawing.Font('Segoe UI', 15, [System.Drawing.FontStyle]::Regular)), $bMuted, 108, 958)
+
+Fill-RoundedRect $g $bCardElev 1510 854 320 132 18
+Draw-RoundedRect $g $pCyan 1510 854 320 132 18
+Draw-FakeQr $g 1528 870 100
+$g.DrawString('SCAN TO PLAY', (New-Object System.Drawing.Font('Segoe UI', 14, [System.Drawing.FontStyle]::Bold)), $bCyan, 1646, 876)
+$g.DrawString('ROOM CODE', (New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Bold)), $bMuted, 1646, 904)
+$g.DrawString('TRIV', (New-Object System.Drawing.Font('Segoe UI', 28, [System.Drawing.FontStyle]::Bold)), $bYellow, 1644, 922)
 
 $g.Dispose()
-$bmp.Save("$assetsDir/fire_tv_screenshot_3.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Save("$assetsDir\fire_tv_screenshot_3.png", [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
-Write-Host 'Created fire_tv_screenshot_3.png'
-
-# -------------------------------------------------------------
-# 4. Fire TV Background (1920x1080)
-# -------------------------------------------------------------
-$bmp = New-Object System.Drawing.Bitmap(1920, 1080)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-
-$bgBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.Rectangle(0, 0, 1920, 1080)), [System.Drawing.Color]::FromArgb(255, 8, 10, 16), [System.Drawing.Color]::FromArgb(255, 18, 22, 35), 30
-$g.FillRectangle($bgBrush, 0, 0, 1920, 1080)
-
-$g.FillEllipse((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(35, 0, 229, 255))), 1300, -100, 800, 800)
-$g.FillEllipse((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(25, 255, 46, 99))), -100, 500, 900, 900)
-$g.DrawString('BAR ROOMS TRIVIA', (New-Object System.Drawing.Font('Segoe UI', 72, [System.Drawing.FontStyle]::Bold)), (New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(18, 255, 255, 255))), 300, 460)
-
-$g.Dispose()
-$bmp.Save("$assetsDir/fire_tv_background_1920x1080.png", [System.Drawing.Imaging.ImageFormat]::Png)
-$bmp.Dispose()
-Write-Host 'Created fire_tv_background_1920x1080.png'
-
-# -------------------------------------------------------------
-# 5. Featured Content Logo (640x260 Transparent PNG)
-# -------------------------------------------------------------
-$bmp = New-Object System.Drawing.Bitmap(640, 260)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-$g.Clear([System.Drawing.Color]::Transparent)
-
-$g.DrawImage($logoImg, 30, 45, 170, 170)
-$g.DrawString('BAR ROOMS', (New-Object System.Drawing.Font('Segoe UI', 36, [System.Drawing.FontStyle]::Bold)), $brushWhite, 230, 60)
-$g.DrawString('TRIVIA', (New-Object System.Drawing.Font('Segoe UI', 48, [System.Drawing.FontStyle]::Bold)), $brushCyan, 230, 115)
-
-$g.Dispose()
-$bmp.Save("$assetsDir/featured_content_logo.png", [System.Drawing.Imaging.ImageFormat]::Png)
-$bmp.Dispose()
-Write-Host 'Created featured_content_logo.png'
-
-# -------------------------------------------------------------
-# 6. Featured Content Background (1920x1080)
-# -------------------------------------------------------------
-$bmp = New-Object System.Drawing.Bitmap(1920, 1080)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-
-$featBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.Rectangle(0, 0, 1920, 1080)), [System.Drawing.Color]::FromArgb(255, 12, 14, 24), [System.Drawing.Color]::FromArgb(255, 24, 30, 50), 60
-$g.FillRectangle($featBrush, 0, 0, 1920, 1080)
-
-$g.FillEllipse((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(40, 0, 229, 255))), 1200, 200, 700, 700)
-$g.FillEllipse((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(35, 255, 230, 0))), 200, -200, 800, 800)
-
-$g.Dispose()
-$bmp.Save("$assetsDir/featured_content_background.png", [System.Drawing.Imaging.ImageFormat]::Png)
-$bmp.Dispose()
-Write-Host 'Created featured_content_background.png'
-
-# -------------------------------------------------------------
-# 7. Tablet Screenshot 1 (1920x1200) - Player Controller Screen
-# -------------------------------------------------------------
-$bmp = New-Object System.Drawing.Bitmap(1920, 1200)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-$g.FillRectangle($brushBg, 0, 0, 1920, 1200)
-
-$g.FillRectangle($brushElev, 260, 40, 1400, 110)
-$g.DrawRectangle((New-Object System.Drawing.Pen($cCyan, 2)), 260, 40, 1400, 110)
-$g.DrawImage($logoImg, 290, 55, 80, 80)
-$g.DrawString('TRIVIA CHAMPION', (New-Object System.Drawing.Font('Segoe UI', 28, [System.Drawing.FontStyle]::Bold)), $brushCyan, 400, 55)
-$g.DrawString('ROOM: TRIV - ROUND 1 - QUESTION 3 OF 10', $fSub, $brushGray, 400, 100)
-$g.DrawString('TIME: 14s', (New-Object System.Drawing.Font('Segoe UI', 26, [System.Drawing.FontStyle]::Bold)), $brushYellow, 1220, 70)
-$g.DrawString('80 PTS', (New-Object System.Drawing.Font('Segoe UI', 26, [System.Drawing.FontStyle]::Bold)), $brushCyan, 1480, 70)
-
-$g.FillRectangle($brushCard, 260, 190, 1400, 320)
-$g.DrawRectangle($penCard, 260, 190, 1400, 320)
-$g.DrawString('MOVIES AND HOLLYWOOD', $fSmall, (New-Object System.Drawing.SolidBrush($cPink)), 300, 220)
-$g.DrawString('Who directed the 1993 Academy Award-winning blockbuster Jurassic Park?', (New-Object System.Drawing.Font('Segoe UI', 32, [System.Drawing.FontStyle]::Bold)), $brushWhite, (New-Object System.Drawing.RectangleF(300, 270, 1320, 200)))
-
-$tabletOptions = @('Steven Spielberg', 'James Cameron', 'George Lucas', 'Ridley Scott')
-$tCoords = @(
-    @{ X = 260; Y = 550 },
-    @{ X = 980; Y = 550 },
-    @{ X = 260; Y = 840 },
-    @{ X = 980; Y = 840 }
-)
-
-for ($i = 0; $i -lt 4; $i++) {
-    $c = $tCoords[$i]
-    $clr = $optColors[$i]
-    $g.FillRectangle($brushElev, $c.X, $c.Y, 680, 250)
-    $g.DrawRectangle((New-Object System.Drawing.Pen($clr, 3)), $c.X, $c.Y, 680, 250)
-    
-    $g.FillRectangle((New-Object System.Drawing.SolidBrush($clr)), ($c.X + 35), ($c.Y + 35), 75, 75)
-    $g.DrawString($optLetters[$i], (New-Object System.Drawing.Font('Segoe UI', 32, [System.Drawing.FontStyle]::Bold)), (New-Object System.Drawing.SolidBrush([System.Drawing.Color]::Black)), ($c.X + 55), ($c.Y + 45))
-    $g.DrawString($tabletOptions[$i], (New-Object System.Drawing.Font('Segoe UI', 30, [System.Drawing.FontStyle]::Bold)), $brushWhite, ($c.X + 135), ($c.Y + 50))
-}
-
-$g.Dispose()
-$bmp.Save("$assetsDir/tablet_screenshot_1.png", [System.Drawing.Imaging.ImageFormat]::Png)
-$bmp.Dispose()
-Write-Host 'Created tablet_screenshot_1.png'
-
-# -------------------------------------------------------------
-# 8. Tablet Screenshot 2 (1920x1200) - Host Dashboard View
-# -------------------------------------------------------------
-$bmp = New-Object System.Drawing.Bitmap(1920, 1200)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-$g.FillRectangle($brushBg, 0, 0, 1920, 1200)
-
-$g.DrawImage($logoImg, 60, 40, 70, 70)
-$g.DrawString('HOST CONTROL DASHBOARD', $fHeader, $brushWhite, 150, 45)
-$g.DrawString('ACTIVE SESSION: ROOM TRIV - 14 CONNECTED PLAYERS', $fSub, $brushCyan, 155, 95)
-
-$g.FillRectangle($brushElev, 60, 160, 560, 450)
-$g.DrawRectangle((New-Object System.Drawing.Pen($cCyan, 2)), 60, 160, 560, 450)
-$g.DrawString('GAME STATUS', $fCardTitle, $brushWhite, 90, 190)
-$g.DrawString('STATUS: IN PROGRESS', $fSub, $brushGreen, 90, 250)
-$g.DrawString('CURRENT ROUND: 2', $fSub, $brushWhite, 90, 295)
-$g.DrawString('QUESTION: 4 OF 10', $fSub, $brushWhite, 90, 340)
-$g.DrawString('TIMER: AUTO (20s)', $fSub, $brushYellow, 90, 385)
-
-$g.FillRectangle((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 230, 81, 0))), 90, 460, 230, 70)
-$g.DrawString('PAUSE', (New-Object System.Drawing.Font('Segoe UI', 20, [System.Drawing.FontStyle]::Bold)), $brushWhite, 160, 480)
-
-$g.FillRectangle((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 0, 150, 136))), 350, 460, 230, 70)
-$g.DrawString('NEXT Q', (New-Object System.Drawing.Font('Segoe UI', 20, [System.Drawing.FontStyle]::Bold)), $brushWhite, 415, 480)
-
-$g.FillRectangle($brushCard, 660, 160, 1200, 450)
-$g.DrawRectangle($penCard, 660, 160, 1200, 450)
-$g.DrawString('ORDERED GENRE PLAYLIST ROTATION', $fCardTitle, $brushWhite, 700, 190)
-
-$pGenres = @('Round 1: Homebrewing Beer', 'Round 2: Science and Technology (ACTIVE)', 'Round 3: Movies and Hollywood', 'Round 4: Rock and Roll Classics', 'Round 5: Food and Culinary')
-$pY = 250
-foreach ($pg in $pGenres) {
-    $g.DrawString($pg, (New-Object System.Drawing.Font('Segoe UI', 22, [System.Drawing.FontStyle]::Regular)), $brushWhite, 700, $pY)
-    $pY += 55
-}
-
-$g.FillRectangle($brushCard, 60, 650, 1800, 480)
-$g.DrawRectangle($penCard, 60, 650, 1800, 480)
-$g.DrawString('CONNECTED PLAYERS (14 TOTAL)', $fCardTitle, $brushWhite, 100, 680)
-
-$players = @(
-    @('TRIVIA KINGS', '140 PTS', 'Ready', 'Round 1 Winner'),
-    @('BAR CRAWLERS', '120 PTS', 'Answering', 'Online'),
-    @('BEER GENIUSES', '100 PTS', 'Answering', 'Online'),
-    @('PUB HEROES', '90 PTS', 'Ready', 'Online'),
-    @('HOP HEADS', '80 PTS', 'Ready', 'Online')
-)
-
-$plY = 740
-foreach ($pl in $players) {
-    $g.DrawString($pl[0], $fSub, $brushCyan, 120, $plY)
-    $g.DrawString($pl[1], $fSub, $brushYellow, 600, $plY)
-    $g.DrawString($pl[2], $fSub, $brushGreen, 1000, $plY)
-    $g.DrawString($pl[3], $fSub, $brushGray, 1400, $plY)
-    $g.DrawLine((New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 45, 55, 80), 1)), 100, ($plY + 45), 1800, ($plY + 45))
-    $plY += 65
-}
-
-$g.Dispose()
-$bmp.Save("$assetsDir/tablet_screenshot_2.png", [System.Drawing.Imaging.ImageFormat]::Png)
-$bmp.Dispose()
-Write-Host 'Created tablet_screenshot_2.png'
-
-# -------------------------------------------------------------
-# 9. Tablet Screenshot 3 (1920x1200) - Round Winners & Transition
-# -------------------------------------------------------------
-$bmp = New-Object System.Drawing.Bitmap(1920, 1200)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-$g.FillRectangle($brushBg, 0, 0, 1920, 1200)
-
-$g.FillRectangle($brushCard, 360, 180, 1200, 840)
-$g.DrawRectangle((New-Object System.Drawing.Pen($cYellow, 4)), 360, 180, 1200, 840)
-
-$g.DrawString('ROUND COMPLETED!', (New-Object System.Drawing.Font('Segoe UI', 44, [System.Drawing.FontStyle]::Bold)), $brushYellow, 560, 230)
-$g.DrawString('ROUND 2 WINNERS AND BONUS POINTS', $fSub, $brushWhite, 680, 310)
-
-$wY = 380
-$winRows = @(
-    @('1ST PLACE (+20 BONUS)', 'TRIVIA KINGS', '140 PTS', $cYellow),
-    @('2ND PLACE', 'BAR CRAWLERS', '120 PTS', [System.Drawing.Color]::Silver),
-    @('3RD PLACE', 'BEER GENIUSES', '100 PTS', [System.Drawing.Color]::FromArgb(255, 205, 127, 50))
-)
-
-foreach ($wr in $winRows) {
-    $g.FillRectangle($brushElev, 440, $wY, 1040, 110)
-    $g.DrawRectangle((New-Object System.Drawing.Pen($wr[3], 2)), 440, $wY, 1040, 110)
-    $g.DrawString($wr[0], $fCardTitle, (New-Object System.Drawing.SolidBrush($wr[3])), 480, ($wY + 15))
-    $g.DrawString($wr[1], (New-Object System.Drawing.Font('Segoe UI', 28, [System.Drawing.FontStyle]::Bold)), $brushWhite, 480, ($wY + 55))
-    $g.DrawString($wr[2], (New-Object System.Drawing.Font('Segoe UI', 32, [System.Drawing.FontStyle]::Bold)), (New-Object System.Drawing.SolidBrush($cCyan)), 1250, ($wY + 30))
-    $wY += 130
-}
-
-$g.FillRectangle([System.Drawing.Color]::FromArgb(255, 10, 14, 24), 440, 800, 1040, 160)
-$g.DrawRectangle((New-Object System.Drawing.Pen($cCyan, 2)), 440, 800, 1040, 160)
-$g.DrawString('NEXT ROUND STARTS IN', $fCardTitle, $brushYellow, 760, 825)
-$g.DrawString('0:15', (New-Object System.Drawing.Font('Segoe UI', 48, [System.Drawing.FontStyle]::Bold)), $brushWhite, 880, 870)
-
-$g.Dispose()
-$bmp.Save("$assetsDir/tablet_screenshot_3.png", [System.Drawing.Imaging.ImageFormat]::Png)
-$bmp.Dispose()
-Write-Host 'Created tablet_screenshot_3.png'
-
-# -------------------------------------------------------------
-# 10. Promotional Image (1024x500)
-# -------------------------------------------------------------
-$bmp = New-Object System.Drawing.Bitmap(1024, 500)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-
-$promoBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.Rectangle(0, 0, 1024, 500)), [System.Drawing.Color]::FromArgb(255, 10, 12, 22), [System.Drawing.Color]::FromArgb(255, 25, 30, 52), 45
-$g.FillRectangle($promoBrush, 0, 0, 1024, 500)
-
-$g.FillEllipse((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(35, 0, 229, 255))), 650, -50, 450, 450)
-$g.FillEllipse((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(30, 255, 46, 99))), -50, 200, 450, 450)
-
-$g.DrawImage($logoImg, 60, 80, 180, 180)
-
-$g.DrawString('BAR ROOMS TRIVIA', (New-Object System.Drawing.Font('Segoe UI', 38, [System.Drawing.FontStyle]::Bold)), $brushWhite, 270, 90)
-$g.DrawString('Real-Time Multiplayer Trivia for Fire TV and Tablets', (New-Object System.Drawing.Font('Segoe UI', 18, [System.Drawing.FontStyle]::Bold)), $brushCyan, 275, 160)
-$g.DrawString('30+ Human-Crafted Genres  |  Zero AI Filler  |  Instant QR Join', (New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Regular)), $brushWhite, 275, 205)
-
-$badges = @('TV DISPLAY MODE', 'SMARTPHONE PLAYERS', 'REAL-TIME LEADERBOARD', 'BAR AND HOME GAMES')
-$bx = 60
-foreach ($b in $badges) {
-    $g.FillRectangle($brushElev, $bx, 380, 215, 65)
-    $g.DrawRectangle((New-Object System.Drawing.Pen($cCyan, 2)), $bx, 380, 215, 65)
-    $g.DrawString($b, (New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)), $brushWhite, ($bx + 16), 405)
-    $bx += 235
-}
-
-$g.Dispose()
-$bmp.Save("$assetsDir/promotional_image_1024x500.png", [System.Drawing.Imaging.ImageFormat]::Png)
-$bmp.Dispose()
-Write-Host 'Created promotional_image_1024x500.png'
+Write-Host "Saved fire_tv_screenshot_3.png"
 
 $logoImg.Dispose()
-Write-Host 'All Amazon Appstore assets generated successfully!'
+$bCyan.Dispose(); $bYellow.Dispose(); $bPink.Dispose(); $bGreen.Dispose()
+$bWhite.Dispose(); $bMuted.Dispose(); $bBlack.Dispose(); $bCard.Dispose(); $bCardElev.Dispose()
+$bBorderSubtle.Dispose(); $pCyan.Dispose(); $pYellow.Dispose(); $pGreen.Dispose()
+Write-Host "ALL FIRE TV STORE ASSETS GENERATED SUCCESSFULLY!"
