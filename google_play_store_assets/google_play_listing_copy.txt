@@ -1,0 +1,73 @@
+================================================================================
+BAR ROOMS TRIVIA - GOOGLE PLAY STORE SUBMISSION COPY PACK
+================================================================================
+
+--------------------------------------------------------------------------------
+1. APP NAME (Max 30 characters)
+--------------------------------------------------------------------------------
+Bar Rooms Trivia
+
+--------------------------------------------------------------------------------
+2. SHORT DESCRIPTION (Max 80 characters - 71 chars)
+--------------------------------------------------------------------------------
+Host live pub trivia on your TV! Players join via QR code on any phone.
+
+--------------------------------------------------------------------------------
+3. FULL DESCRIPTION (Max 4,000 characters)
+--------------------------------------------------------------------------------
+Transform any room into an authentic, high-energy pub trivia lounge with Bar Rooms Trivia—the ultimate real-time cross-platform trivia game engineered for Android TV, Google TV, Nvidia Shield, tablets, bars, breweries, pubs, and lively home game nights!
+
+HOW IT WORKS:
+1. LAUNCH ON YOUR TV OR TABLET: Open Bar Rooms Trivia on your Android TV, Google TV, Nvidia Shield, or tablet to display the main game board.
+2. INSTANT SMARTPHONE JOIN: Players simply scan the on-screen QR code or visit barroomstrivia.com and enter the 4-letter room code. Players join in seconds without downloading an app or creating tedious accounts!
+3. REAL-TIME MULTIPLAYER ACTION: When the host starts the round, questions appear simultaneously on the TV screen and players' phones. Answer on your device within the countdown timer, earn points for correct answers, and compete for top leaderboard glory!
+
+OVER 30 AUTHENTIC HUMAN-CRAFTED GENRES:
+Every single question in Bar Rooms Trivia is 100% human-verified with authentic pub-grade facts. Say goodbye to synthetic AI filler, robotic phrasing, and repeats! Choose from over 30 specialized genres or shuffle them into custom round playlists:
+• Bar Life & Drinks: Homebrewing Beer, Beer, Wine & Spirits, Food & Culinary
+• Pop Culture & Entertainment: Movies & Hollywood, 80s & 90s Nostalgia, Pop Culture & Music, Rock & Roll Classics, Music Lyrics, Sitcoms & TV Dramas
+• Geeks & Gaming: Video Games & Gaming, Comics & Superheroes, Science & Technology, Astronomy & Space
+• Knowledge & Culture: World History, World Geography, Sports & Stadiums, Classic Literature, Art & Architecture, Mythology & Folklore, Wildlife & Nature, Mind Benders & Riddles
+• Practical & Lifestyle: Automotive & Racing, Home Repair, Personal Finance, Travel & Exploration
+
+POWERFUL HOST CONTROLS:
+• Custom Round Rotation: Queue up to 10 genres in rotation or let the engine auto-select fresh categories.
+• Adjustable Pace: Run automatic countdown timers (10s, 15s, 20s, 30s) or manual host-paced control.
+• Live Leaderboard & Podiums: Automatic +20 point winner bonuses per round, real-time standings, and gold/silver/bronze victory podiums.
+• Cross-Device Remote Control: Control the TV display right from the host's phone or tablet using secure QR pairing.
+
+DESIGNED FOR THE BIG SCREEN & REMOTE:
+Optimized with full Android TV D-pad remote support, a high-contrast neon aesthetic, crisp 1080p widescreen graphics, and rock-solid online resilience.
+
+Whether you're running a commercial trivia night at a local brewery or hosting an unforgettable weekend party with friends and family, Bar Rooms Trivia delivers the complete, professional trivia experience!
+
+--------------------------------------------------------------------------------
+4. RELEASE NOTES (v1.1.96 - Max 500 characters)
+--------------------------------------------------------------------------------
+• Added dedicated widescreen Android TV home-screen banner for Google TV and Nvidia Shield.
+• Polished D-pad remote navigation and big-screen 1080p layout.
+• General stability and performance improvements for live multiplayer rounds.
+
+--------------------------------------------------------------------------------
+5. QUICK UPLOAD REFERENCE (Existing Store Assets)
+--------------------------------------------------------------------------------
+Use these existing files in e:\Coding\BarRoomTrivia\amazon_store_assets\ for your Google Play Console listing:
+
+MAIN STORE LISTING:
+• App Icon (512 x 512 px):
+  e:\Coding\BarRoomTrivia\amazon_store_assets\app_icon_512x512.png
+• Feature Graphic (1024 x 500 px):
+  e:\Coding\BarRoomTrivia\amazon_store_assets\promotional_image_1024x500.png
+• Tablet Screenshots (1920 x 1200 px):
+  e:\Coding\BarRoomTrivia\amazon_store_assets\tablet_screenshot_1.png
+  e:\Coding\BarRoomTrivia\amazon_store_assets\tablet_screenshot_2.png
+  e:\Coding\BarRoomTrivia\amazon_store_assets\tablet_screenshot_3.png
+
+ANDROID TV STORE LISTING:
+• TV Banner (1280 x 720 px):
+  e:\Coding\BarRoomTrivia\amazon_store_assets\fire_tv_app_icon_1280x720.png
+• Android TV Screenshots (1920 x 1080 px):
+  e:\Coding\BarRoomTrivia\amazon_store_assets\fire_tv_screenshot_1.png
+  e:\Coding\BarRoomTrivia\amazon_store_assets\fire_tv_screenshot_2.png
+  e:\Coding\BarRoomTrivia\amazon_store_assets\fire_tv_screenshot_3.png
+================================================================================
