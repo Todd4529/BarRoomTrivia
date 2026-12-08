@@ -1,0 +1,42 @@
+name: Supabase Keep-Alive Ping
+
+on:
+  schedule:
+    # Runs every 3 days at 08:00 UTC
+    - cron: '0 8 */3 * *'
+  workflow_dispatch: # Allows manual trigger from GitHub Actions dashboard anytime
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 'supabase-keepalive'
+  cancel-in-progress: true
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST API
+        env:
+          BASE_URL: ${{ secrets.SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$BASE_URL" ] || [ -z "$ANON_KEY" ]; then
+            echo "Error: SUPABASE_URL or SUPABASE_ANON_KEY secret is missing."
+            exit 1
+          fi
+
+          BASE_URL="${BASE_URL%/}"
+          HTTP_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "apikey: $ANON_KEY" \
+            -H "Authorization: Bearer $ANON_KEY" \
+            "${BASE_URL}/rest/v1/questions?select=id&limit=1")
+
+          echo "HTTP ${HTTP_STATUS}"
+          if [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
+            echo "Supabase keep-alive ping failed with HTTP ${HTTP_STATUS}."
+            exit 1
+          fi
+
+          echo "Supabase database is alive and responded successfully."
