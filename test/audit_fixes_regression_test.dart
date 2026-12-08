@@ -217,9 +217,10 @@ void main() {
       // 4th Players tab restored in Host Console
       expect(html.contains('data-tab="players"'), isTrue);
 
-      // No duplicate inline submit/click handlers on auth form
+      // No duplicate inline submit/click handlers or quick-connect bypass on auth form
       expect(html.contains('onsubmit="window.handleAuthFormSubmit'), isFalse);
       expect(html.contains('onclick="window.handleQuickConnectHost'), isFalse);
+      expect(html.contains('id="btn-quick-connect"'), isFalse);
 
       // CSS tokens, modal backdrop opacity, and z-index hierarchy
       expect(css.contains('--neon-gold:'), isTrue);

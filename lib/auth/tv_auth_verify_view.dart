@@ -250,7 +250,7 @@ class _TvAuthVerifyViewState extends State<TvAuthVerifyView> with SingleTickerPr
         setState(() {
           _isLoading = false;
           _errorMessage = _isSignUpMode
-              ? 'Account created. Please check your email to confirm your address before signing in.'
+              ? 'Unable to create account right now. Please try again.'
               : 'Invalid email or password. Please try again.';
         });
       }

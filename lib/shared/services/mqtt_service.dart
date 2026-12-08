@@ -14,12 +14,15 @@ class MqttService {
   bool _isConnected = false;
   bool get isConnected => _isConnected;
 
-  final Set<String> _subscribedTopics = {};
+  final Map<String, int> _topicRefCounts = {};
   final List<Map<String, dynamic>> _pendingPublishes = [];
   final StreamController<Map<String, dynamic>> _eventController =
       StreamController<Map<String, dynamic>>.broadcast();
 
   Stream<Map<String, dynamic>> get eventStream => _eventController.stream;
+
+  bool isTopicSubscribed(String topic) => (_topicRefCounts[topic] ?? 0) > 0;
+  int topicRefCount(String topic) => _topicRefCounts[topic] ?? 0;
 
   Timer? _reconnectTimer;
   bool _isConnecting = false;
@@ -49,7 +52,17 @@ class MqttService {
         debugPrint('[MQTT] Connected to broker.emqx.io:1883');
         _isConnected = true;
         _isConnecting = false;
-        for (final topic in _subscribedTopics) {
+        for (final topic in _topicRefCounts.keys) {
+          _client!.subscribe(topic, MqttQos.atMostOnce);
+        }
+        _flushPendingPublishes();
+      };
+
+      _client!.onAutoReconnected = () {
+        debugPrint('[MQTT] Auto-reconnected to broker.emqx.io:1883');
+        _isConnected = true;
+        _isConnecting = false;
+        for (final topic in _topicRefCounts.keys) {
           _client!.subscribe(topic, MqttQos.atMostOnce);
         }
         _flushPendingPublishes();
@@ -126,15 +139,23 @@ class MqttService {
   }
 
   void subscribeTopic(String topic) {
-    _subscribedTopics.add(topic);
-    if (_isConnected && _client != null) {
+    final nextCount = (_topicRefCounts[topic] ?? 0) + 1;
+    _topicRefCounts[topic] = nextCount;
+    if (nextCount == 1 && _isConnected && _client != null) {
       _client!.subscribe(topic, MqttQos.atMostOnce);
       debugPrint('[MQTT] Subscribed to topic: $topic');
     }
   }
 
   void unsubscribeTopic(String topic) {
-    _subscribedTopics.remove(topic);
+    final currentCount = _topicRefCounts[topic] ?? 0;
+    if (currentCount <= 0) return;
+    final remaining = currentCount - 1;
+    if (remaining > 0) {
+      _topicRefCounts[topic] = remaining;
+      return;
+    }
+    _topicRefCounts.remove(topic);
     if (_isConnected && _client != null) {
       try {
         _client!.unsubscribe(topic);
@@ -144,7 +165,7 @@ class MqttService {
   }
 
   void _disconnectIfIdle() {
-    if (_subscribedTopics.isNotEmpty) return;
+    if (_topicRefCounts.isNotEmpty) return;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _pendingPublishes.clear();
@@ -191,7 +212,7 @@ class MqttService {
   void dispose() {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    _subscribedTopics.clear();
+    _topicRefCounts.clear();
     _pendingPublishes.clear();
     _client?.onDisconnected = null;
     _client?.autoReconnect = false;

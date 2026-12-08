@@ -432,8 +432,10 @@ class RealtimeService {
 
     try {
       final norm = roomCode.toUpperCase().trim();
+      final currentUid = SupabaseConfig.client.auth.currentUser?.id;
       SupabaseConfig.client.from('game_sessions').upsert({
         'room_code': norm,
+        if (currentUid != null) 'host_id': currentUid,
         'status': 'pre_game_countdown',
         'starts_at': DateTime.fromMillisecondsSinceEpoch(startsAtEpochMs).toIso8601String(),
         if (roundNumber != null) 'current_round': roundNumber,
@@ -589,8 +591,10 @@ class RealtimeService {
 
     try {
       final norm = roomCode.toUpperCase().trim();
+      final currentUid = SupabaseConfig.client.auth.currentUser?.id;
       SupabaseConfig.client.from('game_sessions').upsert({
         'room_code': norm,
+        if (currentUid != null) 'host_id': currentUid,
         'status': questionPhase == 'reading' ? 'active_reading' : 'question_active',
         'current_question_index': questionIndex,
         'current_round': roundNumber,

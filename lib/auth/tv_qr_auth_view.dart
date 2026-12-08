@@ -49,6 +49,47 @@ class _TvQrAuthViewState extends State<TvQrAuthView> with SingleTickerProviderSt
   StreamSubscription<Map<String, dynamic>>? _mqttPairingSubscription;
   StreamSubscription<Map<String, dynamic>>? _localBusSubscription;
   StreamSubscription<AuthState>? _authStateSubscription;
+  bool _channelsCleanedUp = false;
+
+  void _cleanupPairingChannels() {
+    if (_channelsCleanedUp) return;
+    _channelsCleanedUp = true;
+
+    if (_deviceToken.isNotEmpty) {
+      MqttService().unsubscribeTopic('device_auth_$_deviceToken');
+    }
+    if (_userCode.isNotEmpty) {
+      MqttService().unsubscribeFromRoom(_userCode);
+    }
+    if (_authChannel != null) {
+      try {
+        _authChannel!.unsubscribe();
+        SupabaseConfig.client.removeChannel(_authChannel!);
+      } catch (_) {}
+      _authChannel = null;
+    }
+    if (_roomChannel != null) {
+      try {
+        _roomChannel!.unsubscribe();
+        SupabaseConfig.client.removeChannel(_roomChannel!);
+      } catch (_) {}
+      _roomChannel = null;
+    }
+    if (_userCodeChannel != null) {
+      try {
+        _userCodeChannel!.unsubscribe();
+        SupabaseConfig.client.removeChannel(_userCodeChannel!);
+      } catch (_) {}
+      _userCodeChannel = null;
+    }
+    if (_globalChannel != null) {
+      try {
+        _globalChannel!.unsubscribe();
+        SupabaseConfig.client.removeChannel(_globalChannel!);
+      } catch (_) {}
+      _globalChannel = null;
+    }
+  }
 
   @override
   void initState() {
@@ -102,16 +143,7 @@ class _TvQrAuthViewState extends State<TvQrAuthView> with SingleTickerProviderSt
 
   @override
   void dispose() {
-    if (_deviceToken.isNotEmpty) {
-      MqttService().unsubscribeTopic('device_auth_$_deviceToken');
-    }
-    if (_userCode.isNotEmpty) {
-      MqttService().unsubscribeFromRoom(_userCode);
-    }
-    _authChannel?.unsubscribe();
-    _roomChannel?.unsubscribe();
-    _userCodeChannel?.unsubscribe();
-    _globalChannel?.unsubscribe();
+    _cleanupPairingChannels();
     _pollingTimer?.cancel();
     _countdownTimer?.cancel();
     _mqttPairingSubscription?.cancel();
@@ -157,6 +189,7 @@ class _TvQrAuthViewState extends State<TvQrAuthView> with SingleTickerProviderSt
   }
 
   void _subscribeToPairingChannel() {
+    _channelsCleanedUp = false;
     if (_authChannel != null) {
       try { SupabaseConfig.client.removeChannel(_authChannel!); } catch (_) {}
       _authChannel = null;
@@ -302,6 +335,7 @@ class _TvQrAuthViewState extends State<TvQrAuthView> with SingleTickerProviderSt
     final delayMs = isGameImmediate ? 150 : 1200;
     await Future.delayed(Duration(milliseconds: delayMs));
     if (mounted) {
+      _cleanupPairingChannels();
       final autoParam = isGameImmediate ? '&auto_start=true' : '';
       context.go('/tv?room=$_userCode$autoParam');
     }

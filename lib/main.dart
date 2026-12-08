@@ -293,6 +293,7 @@ class _MainNavigationHubState extends State<MainNavigationHub> {
         if (_isExitDialogOpen) return;
         final room = payload['room_code']?.toString() ?? _targetRoomCode;
         if (mounted) {
+          _realtimeService.leaveChannel();
           context.go('/tv?room=$room&auto_start=true');
         }
       },
@@ -300,6 +301,7 @@ class _MainNavigationHubState extends State<MainNavigationHub> {
         if (_isExitDialogOpen) return;
         final room = payload['room_code']?.toString() ?? _targetRoomCode;
         if (mounted) {
+          _realtimeService.leaveChannel();
           context.go('/tv?room=$room&auto_start=true');
         }
       },

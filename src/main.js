@@ -12,8 +12,8 @@ window.addEventListener('unhandledrejection', (e) => {
   console.warn('[Unhandled Promise]', e.reason);
 });
 
-const SUPABASE_URL = (import.meta?.env?.VITE_SUPABASE_URL || 'https://tzdikvbvdvgjaiznqkcd.supabase.co').trim();
-const SUPABASE_ANON_KEY = (import.meta?.env?.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InR6ZGlrdmJ2ZHZnamFpem5xa2NkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDAxNTMwNzksImV4cCI6MjA1NTcyOTA3OX0.12k3oY1iO6wYk_hJ8e2V0n1QY-B5-v1XyPZ47_3q1W8').trim();
+const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || 'https://tzdikvbvdvgjaiznqkcd.supabase.co').trim();
+const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_VjyTwHSKG0WNtVJMGk4omw_fRQwSUWb').trim();
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 let supabaseUnreachableUntilMs = 0;
@@ -1258,7 +1258,6 @@ function initAuthView() {
   const emailInput = document.getElementById('auth-email-input');
   const passwordInput = document.getElementById('auth-password-input');
   const btnSubmit = document.getElementById('btn-submit-auth');
-  const btnQuickConnect = document.getElementById('btn-quick-connect');
   const btnToggleSignMode = document.getElementById('btn-toggle-sign-mode');
   const btnGoogle = document.getElementById('btn-oauth-google');
   const btnApple = document.getElementById('btn-oauth-apple');
@@ -1279,10 +1278,9 @@ function initAuthView() {
   let deviceToken = urlParams.get('device_token') || urlParams.get('deviceToken') || hashParams.get('device_token') || hashParams.get('deviceToken');
   let userCode = urlParams.get('user_code') || urlParams.get('userCode') || urlParams.get('room') || urlParams.get('room_id') || hashParams.get('user_code') || hashParams.get('userCode') || hashParams.get('room') || hashParams.get('room_id');
 
-  // Pre-fill email from safeStorage if available
-  const savedHostEmail = safeStorage.getItem('bar_trivia_host_email');
-  if (savedHostEmail && emailInput && !emailInput.value) {
-    emailInput.value = savedHostEmail;
+  // Ensure email input is not pre-filled
+  if (emailInput) {
+    emailInput.value = '';
   }
 
   if (userCode) {
@@ -1293,6 +1291,24 @@ function initAuthView() {
       tvCodeLabel.textContent = userCode;
       tvCodePill.classList.remove('hidden');
     }
+  }
+
+  // If the host already has an active saved session on this device and scanned a TV QR code,
+  // automatically pair and open Host Controls without asking them to sign in again.
+  const requestedView = (urlParams.get('view') || hashParams.get('view') || '').toLowerCase();
+  const isTvAuthRoute = Boolean(deviceToken) ||
+    window.location.pathname.toLowerCase().includes('/tv-auth') ||
+    window.location.hash.toLowerCase().includes('tv-auth') ||
+    requestedView === 'auth';
+
+  if (isTvAuthRoute) {
+    supabase.auth.getSession().then(({ data }) => {
+      const existingUser = data?.session?.user;
+      if (existingUser) {
+        supabaseUnreachableUntilMs = 0;
+        broadcastDeviceAuth(existingUser);
+      }
+    }).catch(() => {});
   }
 
   function showAlert(msg, isError = true) {
@@ -1428,7 +1444,6 @@ function initAuthView() {
 
     // Show success and transition to Host Panel
     showAlert('TV Connected! Opening Host Controls...', false);
-    if (btnQuickConnect) btnQuickConnect.textContent = 'CONNECTED! OPENING...';
     if (btnSubmit) btnSubmit.textContent = 'CONNECTED! OPENING...';
     setTimeout(() => {
       switchView('host');
@@ -1438,47 +1453,12 @@ function initAuthView() {
   let isAuthActionInFlight = false;
   function resetAuthButtons() {
     isAuthActionInFlight = false;
-    if (btnQuickConnect) {
-      btnQuickConnect.disabled = false;
-      btnQuickConnect.textContent = '⚡ QUICK CONNECT AS HOST (NO PASSWORD)';
-    }
     if (btnSubmit) {
       btnSubmit.disabled = false;
       btnSubmit.textContent = isSignUpMode ? 'CREATE ACCOUNT & CONNECT TV' : 'SIGN IN & CONNECT TV';
     }
   }
   window.resetAuthViewButtons = resetAuthButtons;
-
-  function quickConnectAsHost(e) {
-    if (e) e.preventDefault();
-    if (isAuthActionInFlight) return;
-    isAuthActionInFlight = true;
-    hideAlert();
-    const email = emailInput?.value.trim() || safeStorage.getItem('bar_trivia_host_email') || 'host@venue.com';
-    if (emailInput && !emailInput.value) {
-      emailInput.value = email;
-    }
-
-    if (btnQuickConnect) {
-      btnQuickConnect.disabled = true;
-      btnQuickConnect.textContent = 'CONNECTING TV...';
-    }
-    if (btnSubmit) {
-      btnSubmit.disabled = true;
-    }
-
-    const hostId = safeStorage.getItem('bar_trivia_host_id') || ('host_' + Date.now());
-    const finalUser = {
-      id: hostId,
-      email: email,
-      user_metadata: { display_name: email.split('@')[0] || 'Host' }
-    };
-
-    safeStorage.setItem('bar_trivia_host_email', email);
-    safeStorage.setItem('bar_trivia_host_id', finalUser.id);
-
-    broadcastDeviceAuth(finalUser);
-  }
 
   async function handleAuthAction(e) {
     if (e) e.preventDefault();
@@ -1497,19 +1477,25 @@ function initAuthView() {
     }
 
     isAuthActionInFlight = true;
-    if (btnQuickConnect) btnQuickConnect.disabled = true;
     if (btnSubmit) {
       btnSubmit.disabled = true;
       btnSubmit.textContent = isSignUpMode ? 'CREATING...' : 'SIGNING IN...';
     }
 
     try {
-      const authRes = isSignUpMode
+      let authRes = isSignUpMode
         ? await supabase.auth.signUp({ email, password })
         : await supabase.auth.signInWithPassword({ email, password });
 
+      if (isSignUpMode && authRes?.data?.user && !authRes?.data?.session) {
+        const signInRes = await supabase.auth.signInWithPassword({ email, password });
+        if (signInRes?.data?.user && !signInRes?.error) {
+          authRes = signInRes;
+        }
+      }
+
       if (authRes?.error || !authRes?.data?.user) {
-        const errMsg = authRes?.error?.message || 'Invalid email or password. Please check your credentials or use Quick Connect below.';
+        const errMsg = authRes?.error?.message || 'Invalid email or password. Please check your credentials and try again.';
         markSupabaseUnreachable(authRes?.error);
         showAlert(errMsg, true);
         resetAuthButtons();
@@ -1517,18 +1503,18 @@ function initAuthView() {
       }
 
       const authUser = authRes.data.user;
+      supabaseUnreachableUntilMs = 0;
       safeStorage.setItem('bar_trivia_host_email', email);
       safeStorage.setItem('bar_trivia_host_id', authUser.id);
       broadcastDeviceAuth(authUser);
     } catch (err) {
       markSupabaseUnreachable(err);
-      showAlert('Unable to reach the sign-in server right now. Check your connection or use Quick Connect for local hosting.', true);
+      showAlert('Unable to reach the sign-in server right now. Please check your internet connection and try again.', true);
       resetAuthButtons();
     }
   }
 
   // Expose handlers globally
-  window.quickConnectAsHost = quickConnectAsHost;
   window.handleHostAuthSubmit = handleAuthAction;
 
   // Ensure inputs are interactive and clean
@@ -1541,8 +1527,7 @@ function initAuthView() {
     passwordInput.readOnly = false;
   }
 
-  // Attach single clean DOM event listeners (form submit handles Enter & submit button click)
-  btnQuickConnect?.addEventListener('click', quickConnectAsHost);
+  // Attach single clean DOM event listener (form submit handles Enter & submit button click)
   form?.addEventListener('submit', handleAuthAction);
 }
 

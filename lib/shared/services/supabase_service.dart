@@ -31,6 +31,14 @@ class SupabaseService {
   /// Email / Password sign‑up
   Future<User?> signUpWithEmail(String email, String password) async {
     final response = await _client.auth.signUp(email: email, password: password);
+    if (response.session == null && response.user != null) {
+      try {
+        final signInRes = await _client.auth.signInWithPassword(email: email, password: password);
+        return signInRes.user ?? response.user;
+      } catch (_) {
+        return response.user;
+      }
+    }
     return response.user;
   }
 
@@ -670,7 +678,7 @@ class SupabaseService {
   Future<GameSession> createRoomSession(String roomCode) async {
     try {
       final normRoom = roomCode.toUpperCase().trim();
-      final user = _client.auth.currentUser ?? (await signInAnonymously().timeout(const Duration(milliseconds: 500)));
+      final user = _client.auth.currentUser ?? (await signInAnonymously().timeout(const Duration(seconds: 4)));
       final response = await _client
           .from('game_sessions')
           .upsert(
@@ -684,7 +692,7 @@ class SupabaseService {
           )
           .select()
           .single()
-          .timeout(const Duration(milliseconds: 500));
+          .timeout(const Duration(seconds: 4));
 
       return GameSession.fromJson(response);
     } catch (e) {

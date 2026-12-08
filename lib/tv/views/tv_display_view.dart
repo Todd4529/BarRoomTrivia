@@ -135,6 +135,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
 
   String? _activeGameRoomCode;
   String _savedRoomCode = '';
+  String _authorizedHostId = '';
 
   String get _displayRoomCode {
     if (_activeGameRoomCode != null && _activeGameRoomCode!.isNotEmpty) {
@@ -151,6 +152,10 @@ class _TvDisplayViewState extends State<TvDisplayView> {
     final savedCode = prefs.getString('tv_room_code');
     if (savedCode != null && savedCode.isNotEmpty) {
       if (mounted) setState(() => _savedRoomCode = savedCode);
+    }
+    final savedHostId = prefs.getString('tv_authorized_id');
+    if (savedHostId != null && savedHostId.isNotEmpty) {
+      _authorizedHostId = savedHostId;
     }
     final savedSound = prefs.getBool('tv_sound_effects_enabled');
     if (savedSound != null) {
@@ -210,14 +215,77 @@ class _TvDisplayViewState extends State<TvDisplayView> {
       if (!mounted) return;
       try {
         final code = _displayRoomCode;
-        final res = await SupabaseConfig.client
+        var res = await SupabaseConfig.client
             .from('game_sessions')
             .select()
             .eq('room_code', code)
             .maybeSingle()
-            .timeout(const Duration(seconds: 1));
+            .timeout(const Duration(seconds: 5));
+
+        final resStatus = res?['status']?.toString();
+        final isIdleState = !_isGameActive && !_isPreGameCountdown && !_isInterRoundPhase;
+        final needsHostFallback = res == null || resStatus == 'lobby' || resStatus == 'waiting_for_host';
+        if (isIdleState &&
+            needsHostFallback &&
+            RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(_authorizedHostId)) {
+          try {
+            final hostSession = await SupabaseConfig.client
+                .from('game_sessions')
+                .select()
+                .eq('host_id', _authorizedHostId)
+                .inFilter('status', [
+                  'pre_game_countdown',
+                  'question_active',
+                  'active_reading',
+                  'paused',
+                  'round_summary',
+                  'inter_round',
+                ])
+                .order('updated_at', ascending: false)
+                .limit(1)
+                .maybeSingle()
+                .timeout(const Duration(seconds: 5));
+
+            if (hostSession != null) {
+              final updatedAtStr = hostSession['updated_at']?.toString();
+              final updatedAtMs = updatedAtStr != null
+                  ? DateTime.tryParse(updatedAtStr)?.millisecondsSinceEpoch
+                  : null;
+              final nowMs = DateTime.now().millisecondsSinceEpoch;
+              final isRecent = updatedAtMs != null && (nowMs - updatedAtMs).abs() <= 120000;
+              final hostRoom = hostSession['room_code']?.toString().trim().toUpperCase();
+              if (isRecent && hostRoom != null && hostRoom.isNotEmpty) {
+                res = hostSession;
+                if (_activeGameRoomCode != hostRoom) {
+                  if (mounted) {
+                    setState(() {
+                      _activeGameRoomCode = hostRoom;
+                      _savedRoomCode = hostRoom;
+                    });
+                  }
+                  SharedPreferences.getInstance().then((prefs) {
+                    prefs.setString('tv_room_code', hostRoom);
+                  }).catchError((_) {});
+                  _subscribeToCurrentRoomRealtime();
+                }
+              }
+            }
+          } catch (_) {}
+        }
 
         if (res != null && mounted) {
+          final nowClockMs = DateTime.now().millisecondsSinceEpoch;
+          final updatedAtRaw = res['updated_at']?.toString();
+          final updatedAtMs = updatedAtRaw != null
+              ? DateTime.tryParse(updatedAtRaw)?.millisecondsSinceEpoch
+              : null;
+          final int clockSkewMs = (updatedAtMs != null)
+              ? () {
+                  final diff = nowClockMs - updatedAtMs;
+                  return (diff.abs() >= 1500 && diff.abs() < 3600000) ? diff : 0;
+                }()
+              : 0;
+
           final sessionRoom = res['room_code']?.toString().trim().toUpperCase();
           if (sessionRoom != null && sessionRoom.isNotEmpty && _activeGameRoomCode != sessionRoom) {
             setState(() {
@@ -227,6 +295,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
             SharedPreferences.getInstance().then((prefs) {
               prefs.setString('tv_room_code', sessionRoom);
             }).catchError((_) {});
+            _subscribeToCurrentRoomRealtime();
           }
           final isAdMode = res['is_ad_mode_active'] == true;
           if (_isAdSignageModeActive != isAdMode) {
@@ -312,11 +381,12 @@ class _TvDisplayViewState extends State<TvDisplayView> {
             });
           } else if (status == 'pre_game_countdown' && !_isGameActive && !_isPreGameCountdown) {
             final rawStartsAt = res['starts_at'];
-            final int? startsAt = rawStartsAt is num
+            final int? rawStartsMs = rawStartsAt is num
                 ? rawStartsAt.toInt()
                 : (rawStartsAt is String
                     ? (int.tryParse(rawStartsAt) ?? DateTime.tryParse(rawStartsAt)?.millisecondsSinceEpoch)
                     : null);
+            final int? startsAt = rawStartsMs != null ? rawStartsMs + clockSkewMs : null;
             final now = DateTime.now().millisecondsSinceEpoch;
             final rem = startsAt != null ? ((startsAt - now) / 1000).ceil().clamp(0, 30) : 10;
             setState(() {
@@ -328,24 +398,32 @@ class _TvDisplayViewState extends State<TvDisplayView> {
               _isResumeCountdownActive = false;
             });
             _startPreGameTimer();
-          } else if ((status == 'question_active' || status == 'active_reading') && !_isGameActive && !_isPreGameCountdown) {
+          } else if ((status == 'question_active' || status == 'active_reading') && !_isPreGameCountdown) {
             final isReadingOnly = status == 'active_reading';
             // Validate that this question is not already expired
             final rawEnds = res['timer_ends_at'];
-            int? timerEndsAt;
+            int? rawEndsMs;
             if (rawEnds is num) {
-              timerEndsAt = rawEnds.toInt();
+              rawEndsMs = rawEnds.toInt();
             } else if (rawEnds is String) {
               final dt = DateTime.tryParse(rawEnds);
-              timerEndsAt = dt?.millisecondsSinceEpoch ?? int.tryParse(rawEnds);
+              rawEndsMs = dt?.millisecondsSinceEpoch ?? int.tryParse(rawEnds);
             }
+            final int? timerEndsAt = rawEndsMs != null ? rawEndsMs + clockSkewMs : null;
             final now = DateTime.now().millisecondsSinceEpoch;
             if (!isReadingOnly && timerEndsAt != null && timerEndsAt <= now) {
               return;
             }
-            final qData = res['question_data'] as Map<String, dynamic>?;
+            final rawQData = res['question_data'] ?? res['current_question_data'];
+            final qData = rawQData is Map ? Map<String, dynamic>.from(rawQData) : null;
             if (qData != null) {
               final q = Question.fromJson(qData);
+              final isSameQuestion = _currentQuestion != null &&
+                  (_currentQuestion!.id == q.id || _currentQuestion!.questionText == q.questionText);
+              final isManualTimerTransition = !_isQuestionTimerRunning && !isReadingOnly;
+              if (_isGameActive && isSameQuestion && !isManualTimerTransition) {
+                return;
+              }
               final dur = (res['duration_seconds'] as num?)?.toInt() ?? 20;
               final rawQ = (res['current_question_index'] as num?)?.toInt() ?? 1;
               const totalQ = 10;
@@ -448,6 +526,11 @@ class _TvDisplayViewState extends State<TvDisplayView> {
   void _initTvSession() {
     _loadLeaderboard();
     _startTvSessionPolling();
+    _subscribeToCurrentRoomRealtime();
+  }
+
+  void _subscribeToCurrentRoomRealtime() {
+    _realtimeService.leaveChannel();
 
     // Broadcast state sync request immediately to sync with running host
     _realtimeService.broadcastSyncRequest(roomCode: _displayRoomCode, sender: 'tv');
