@@ -328,6 +328,163 @@ void main() {
         await _cleanupWidget(tester);
       });
 
+      testWidgets('TV Screenshot 4 - Live Answer Reveal', (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1.5;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final key = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: _buildScreenshotTheme(),
+              home: const TvDisplayView(roomCode: 'TRIV', autoStart: false),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+
+        RealtimeService.postLocalEvent({
+          'event': 'leaderboard_updated',
+          'room_code': 'TRIV',
+          'players': _samplePlayers(),
+        });
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        RealtimeService.postLocalEvent({
+          'event': 'question_start',
+          'room_code': 'TRIV',
+          'round_number': 1,
+          'cumulative_question_index': 6,
+          'question_index_in_round': 6,
+          'total_questions_in_round': 10,
+          'category': 'Homebrewing Beer',
+          'difficulty': 'Standard',
+          'question_id': 'store_tv_q4',
+          'question_text':
+              'Which hop variety is famous for its bright grapefruit and tropical citrus aroma in IPAs?',
+          'options': {
+            'A': 'Citra',
+            'B': 'Saaz',
+            'C': 'Fuggles',
+            'D': 'Hallertau',
+          },
+          'correct_option': 'A',
+          'duration_seconds': 20,
+          'timer_ends_at_epoch_ms': nowMs + 5000,
+          'game_play_mode': 'Auto',
+        });
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.runAsync(() => Future.delayed(const Duration(seconds: 4)));
+
+        RealtimeService.postLocalEvent({
+          'event': 'timer_expired',
+          'room_code': 'TRIV',
+          'question_id': 'store_tv_q4',
+          'correct_option': 'A',
+          'game_play_mode': 'Auto',
+          'next_question_starts_at_epoch_ms': DateTime.now().millisecondsSinceEpoch + 12000,
+        });
+        await tester.pump(const Duration(milliseconds: 500));
+
+        await _captureToFiles(tester, key, 1.5, [
+          r'e:\Coding\BarRoomTrivia\amazon_store_assets\fire_tv_screenshot_4.png',
+          r'e:\Coding\BarRoomTrivia\assets\google_play_store\tv_screenshot_4.png',
+        ]);
+
+        await _cleanupWidget(tester);
+      });
+
+      testWidgets('TV Screenshot 5 - Pre-Game Countdown Screen', (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1.5;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final key = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: _buildScreenshotTheme(),
+              home: const TvDisplayView(roomCode: 'TRIV', autoStart: false),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+
+        RealtimeService.postLocalEvent({
+          'event': 'leaderboard_updated',
+          'room_code': 'TRIV',
+          'players': _samplePlayers(),
+        });
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        RealtimeService.postLocalEvent({
+          'event': 'pre_game_countdown',
+          'room_code': 'TRIV',
+          'starts_at_epoch_ms': nowMs + 15000,
+          'duration_seconds': 15,
+          'round_number': 1,
+          'genre': 'Rock & Roll Classics',
+        });
+        await tester.pump(const Duration(milliseconds: 500));
+
+        await _captureToFiles(tester, key, 1.5, [
+          r'e:\Coding\BarRoomTrivia\amazon_store_assets\fire_tv_screenshot_5.png',
+          r'e:\Coding\BarRoomTrivia\assets\google_play_store\tv_screenshot_5.png',
+        ]);
+
+        await _cleanupWidget(tester);
+      });
+
+      testWidgets('TV Screenshot 6 - Fullscreen Bar Signage & How to Play', (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1.5;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final key = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: _buildScreenshotTheme(),
+              home: const TvDisplayView(roomCode: 'TRIV', autoStart: false),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+
+        RealtimeService.postLocalEvent({
+          'event': 'ad_mode_toggled',
+          'room_code': 'TRIV',
+          'is_ad_mode_active': true,
+          'ad_slide_duration_seconds': 20,
+        });
+        await tester.pump(const Duration(milliseconds: 600));
+
+        await _captureToFiles(tester, key, 1.5, [
+          r'e:\Coding\BarRoomTrivia\amazon_store_assets\fire_tv_screenshot_6.png',
+          r'e:\Coding\BarRoomTrivia\assets\google_play_store\tv_screenshot_6.png',
+        ]);
+
+        await _cleanupWidget(tester);
+      });
+
       testWidgets('Tablet Screenshot 1 - Live Player Question Screen', (tester) async {
         tester.view.physicalSize = const Size(1920, 1200);
         tester.view.devicePixelRatio = 1.5;

@@ -181,9 +181,11 @@ void main() {
       expect(jsContent.contains("if (isAdModeActive && allSlides && allSlides.length > 0) {"), isTrue);
     });
 
-    test('Ad rotation smoothly animates progress bar based on selected duration', () {
+    test('Ad rotation smoothly animates progress bar based on selected duration and fixed 20s official duration', () {
       expect(jsContent.contains("function startTvAdSignageRotation()"), isTrue);
-      expect(jsContent.contains("(adSlideDurationSeconds || 10) * 1000"), isTrue);
+      expect(jsContent.contains("const DEFAULT_AD_DURATION_SECONDS = 20;"), isTrue);
+      expect(jsContent.contains("const OFFICIAL_AD_DURATION_SECONDS = 20;"), isTrue);
+      expect(jsContent.contains("isOfficialSystemAdSlide(activeSlide)"), isTrue);
       expect(jsContent.contains("tv-ad-progress-fill"), isTrue);
       expect(jsContent.contains("adProgressBarInterval = setInterval("), isTrue);
     });
@@ -335,14 +337,36 @@ void main() {
       ).firstMatch(mainJsContent);
       expect(onUpdatedMatch, isNotNull);
       final onUpdatedBody = onUpdatedMatch!.group(0)!;
-      expect(onUpdatedBody.contains('if (payload && Array.isArray(payload.slides))'), isTrue);
+      expect(onUpdatedBody.contains('if (effectivePayload && Array.isArray(effectivePayload.slides))'), isTrue);
       expect(onUpdatedBody.contains('await idbAdStorage.clearSlides()'), isTrue);
       expect(onUpdatedBody.contains("safeStorage.removeItem('bar_trivia_custom_ad_slides')"), isTrue);
     });
 
-    test('getAllActiveAdSlides returns custom slides plus official promo when custom slides exist', () {
+    test('getAllActiveAdSlides prioritizes user ads first and interleaves official ads every 2 user ads', () {
       final mainJsContent = File('src/main.js').readAsStringSync();
-      expect(mainJsContent.contains('return [...validCustomSlides, officialPromo];'), isTrue);
+      expect(mainJsContent.contains('const USER_ADS_PER_OFFICIAL_AD = 2;'), isTrue);
+      expect(mainJsContent.contains('function getAllActiveAdSlides()'), isTrue);
+      expect(mainJsContent.contains('const groupSize = validCustomSlides.length === 1 ? 1 : USER_ADS_PER_OFFICIAL_AD;'), isTrue);
+    });
+
+    test('Ad deletions force TV rotation restart and clear fallback caches without clobbering game status', () {
+      final mainJsContent = File('src/main.js').readAsStringSync();
+      expect(mainJsContent.contains("safeStorage.removeItem('bar_trivia_ad_slides_fallback')"), isTrue);
+      expect(mainJsContent.contains('syncTvSignageDisplay(true);'), isTrue);
+      expect(mainJsContent.contains('async function persistAdSettingsToSupabase('), isTrue);
+      expect(mainJsContent.contains('.update(updateFields)'), isTrue);
+    });
+
+    test('Flutter TVDisplayView & RealtimeService enforce 20s official ad duration, user-first rotation, and pause safety', () {
+      final tvDart = File('lib/tv/views/tv_display_view.dart').readAsStringSync();
+      expect(tvDart.contains('static const int _officialAdDurationSeconds = 20;'), isTrue);
+      expect(tvDart.contains('static const int _userAdsPerOfficialAd = 2;'), isTrue);
+      expect(tvDart.contains("else if (status == 'resuming' && _isGamePaused)"), isTrue);
+      expect(tvDart.contains("else if (status != 'paused' && _isGamePaused)"), isFalse);
+
+      final rtDart = File('lib/shared/services/realtime_service.dart').readAsStringSync();
+      expect(rtDart.contains("'ad_slide_duration_seconds': adSlideDurationSeconds ?? 20"), isTrue);
+      expect(rtDart.contains('.update(updateFields)'), isTrue);
     });
 
     test('HostDashboardView uses active session roomCode when broadcasting Ad Signage Mode toggle', () {

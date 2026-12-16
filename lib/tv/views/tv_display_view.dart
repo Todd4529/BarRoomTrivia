@@ -69,11 +69,52 @@ class _TvDisplayViewState extends State<TvDisplayView> {
   bool _isQuestionTimerRunning = true;
 
   // Active Advertisement Slides
+  static const int _officialAdDurationSeconds = 20;
+  static const int _userAdsPerOfficialAd = 2;
   int _adSlideIndex = 0;
   Timer? _adSlideTimer;
   int _adSlideDurationSeconds = 20;
   List<Map<String, dynamic>> _customAdSlides = [];
   final Map<String, Uint8List> _adImageBytesCache = {};
+
+  List<Map<String, dynamic>> _buildAdRotationEntries() {
+    if (_customAdSlides.isEmpty) {
+      return List.generate(3, (i) => <String, dynamic>{
+        'isOfficial': true,
+        'officialIndex': i,
+        'key': 'official_$i',
+      });
+    }
+    final groupSize = _customAdSlides.length == 1 ? 1 : _userAdsPerOfficialAd;
+    final entries = <Map<String, dynamic>>[];
+    int customCursor = 0;
+    int officialCursor = 0;
+    while (entries.length < 60) {
+      for (int i = 0; i < groupSize; i++) {
+        final slide = _customAdSlides[customCursor % _customAdSlides.length];
+        final slideId = (slide['id'] ?? slide['dataUrl'] ?? slide['data_url'] ?? 'custom_$customCursor').toString();
+        entries.add(<String, dynamic>{
+          'isOfficial': false,
+          'slide': slide,
+          'key': slideId,
+        });
+        customCursor++;
+      }
+      final offIdx = officialCursor % 3;
+      entries.add(<String, dynamic>{
+        'isOfficial': true,
+        'officialIndex': offIdx,
+        'key': 'official_$offIdx',
+      });
+      officialCursor++;
+      if (customCursor >= _customAdSlides.length &&
+          (customCursor % _customAdSlides.length) == 0 &&
+          officialCursor >= 3) {
+        break;
+      }
+    }
+    return entries;
+  }
 
   bool _areSlidesEqual(List<Map<String, dynamic>> a, List<Map<String, dynamic>> b) {
     if (identical(a, b)) return true;
@@ -98,8 +139,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
 
   int get _totalAdSlides {
     if (_customAdSlides.isEmpty) return _isSignageDisplayActive ? 3 : 4;
-    final maxPairs = max(3, _customAdSlides.length);
-    return maxPairs * 2;
+    return _buildAdRotationEntries().length;
   }
   List<Map<String, dynamic>> _top3Winners = [];
   bool _showRoundWinnersOverlay = false;
@@ -195,15 +235,29 @@ class _TvDisplayViewState extends State<TvDisplayView> {
       }
       return;
     }
-    final dur = _adSlideDurationSeconds > 0 ? _adSlideDurationSeconds : 20;
-    _adSlideTimer = Timer.periodic(Duration(seconds: dur), (t) {
+    if (_adSlideIndex >= total && mounted) {
+      setState(() => _adSlideIndex = 0);
+    }
+    int dur = _adSlideDurationSeconds > 0 ? _adSlideDurationSeconds : _officialAdDurationSeconds;
+    if (_isSignageDisplayActive) {
+      final entries = _buildAdRotationEntries();
+      if (entries.isNotEmpty) {
+        final safeIdx = _adSlideIndex % entries.length;
+        if (entries[safeIdx]['isOfficial'] == true) {
+          dur = _officialAdDurationSeconds;
+        }
+      }
+    }
+    _adSlideTimer = Timer(Duration(seconds: dur), () {
+      if (!mounted) return;
       final canRotate = ((!_isGameActive || _isGamePaused) && !_isPreGameCountdown && !_isResumeCountdownActive) || _isInterRoundPhase;
-      if (canRotate && !_isPreGameCountdown && mounted) {
+      if (canRotate && !_isPreGameCountdown) {
         setState(() {
           final count = _totalAdSlides;
           _adSlideIndex = count > 0 ? (_adSlideIndex + 1) % count : 0;
         });
       }
+      _startAdSlideTimer();
     });
   }
 
@@ -301,6 +355,9 @@ class _TvDisplayViewState extends State<TvDisplayView> {
           if (_isAdSignageModeActive != isAdMode) {
             setState(() {
               _isAdSignageModeActive = isAdMode;
+              if (isAdMode) {
+                _adSlideIndex = 0;
+              }
             });
             _startAdSlideTimer();
           }
@@ -323,9 +380,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
             if (!_areSlidesEqual(_customAdSlides, parsedSlides)) {
               setState(() {
                 _customAdSlides = parsedSlides;
-                if (_adSlideIndex >= _totalAdSlides) {
-                  _adSlideIndex = 0;
-                }
+                _adSlideIndex = 0;
               });
               _startAdSlideTimer();
             }
@@ -349,6 +404,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
             _resumeTimer?.cancel();
             _pauseAdTimeoutTimer?.cancel();
             final pausedAtEpochMs = (res['paused_at_epoch_ms'] as num?)?.toInt() ??
+                (res['paused_at'] != null ? DateTime.tryParse(res['paused_at'].toString())?.millisecondsSinceEpoch : null) ??
                 (res['updated_at'] != null ? DateTime.tryParse(res['updated_at'].toString())?.millisecondsSinceEpoch : null) ??
                 DateTime.now().millisecondsSinceEpoch;
             final now = DateTime.now().millisecondsSinceEpoch;
@@ -373,7 +429,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
             }
 
             _startAdSlideTimer();
-          } else if (status != 'paused' && _isGamePaused) {
+          } else if (status == 'resuming' && _isGamePaused) {
             _pauseAdTimeoutTimer?.cancel();
             setState(() {
               _isGamePaused = false;
@@ -1115,13 +1171,30 @@ class _TvDisplayViewState extends State<TvDisplayView> {
           if (dur != null && dur > 0) _adSlideDurationSeconds = dur;
         }
         setState(() {
+          if (active && !_isAdSignageModeActive) {
+            _adSlideIndex = 0;
+          }
           _isAdSignageModeActive = active;
         });
         _startAdSlideTimer();
       },
-      onAdSlidesUpdatedBroadcast: (payload) {
+      onAdSlidesUpdatedBroadcast: (payload) async {
         if (!mounted) return;
-        final rawSlides = payload['slides'];
+        dynamic rawSlides = payload['slides'];
+        if (payload['slidesSyncRequired'] == true && rawSlides is! List) {
+          try {
+            final res = await SupabaseConfig.client
+                .from('game_sessions')
+                .select('ad_slides')
+                .eq('room_code', _displayRoomCode)
+                .maybeSingle()
+                .timeout(const Duration(seconds: 5));
+            if (res != null && res['ad_slides'] is List) {
+              rawSlides = res['ad_slides'];
+            }
+          } catch (_) {}
+          if (!mounted) return;
+        }
         bool durChanged = false;
         if (payload['adSlideDurationSeconds'] != null || payload['ad_slide_duration_seconds'] != null) {
           final dur = int.tryParse((payload['adSlideDurationSeconds'] ?? payload['ad_slide_duration_seconds']).toString());
@@ -1143,11 +1216,12 @@ class _TvDisplayViewState extends State<TvDisplayView> {
             setState(() {
               if (slidesChanged) {
                 _customAdSlides = parsed;
-                if (_adSlideIndex >= _totalAdSlides) {
-                  _adSlideIndex = 0;
-                }
+                _adSlideIndex = 0;
               }
               if (modeChanged) {
+                if (newAdActive && !_isAdSignageModeActive) {
+                  _adSlideIndex = 0;
+                }
                 _isAdSignageModeActive = newAdActive;
               }
             });
@@ -2770,7 +2844,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
                 },
                 transitionBuilder: _buildAdSlideTransformation,
                 child: KeyedSubtree(
-                  key: ValueKey(_adSlideIndex),
+                  key: ValueKey('ad_${_adSlideIndex}_${_buildAdRotationEntries()[_adSlideIndex % _buildAdRotationEntries().length]['key']}'),
                   child: _buildFullscreenAdSlide(_adSlideIndex),
                 ),
               ),
@@ -2919,24 +2993,17 @@ class _TvDisplayViewState extends State<TvDisplayView> {
   /// When host uploads custom slides, the 3 default slides rotate IN-BETWEEN the host uploaded slides:
   /// Default 0 -> Custom 0 -> Default 1 -> Custom 1 -> Default 2 -> Custom 2 (or loop)
   Widget _buildFullscreenAdSlide(int index) {
-    if (_customAdSlides.isEmpty) {
-      final defaultIdx = index % 3;
+    final entries = _buildAdRotationEntries();
+    if (entries.isEmpty) return _buildFullscreenSlide0();
+    final entry = entries[index % entries.length];
+    if (entry['isOfficial'] == true) {
+      final defaultIdx = (entry['officialIndex'] as int?) ?? 0;
       if (defaultIdx == 0) return _buildFullscreenSlide0();
       if (defaultIdx == 1) return _buildFullscreenSlide1();
       return _buildFullscreenSlide2();
     }
-    // Rotate default slides in-between host uploaded slides:
-    // Even indices: default slides (0, 1, 2)
-    // Odd indices: custom host uploaded slides
-    if (index % 2 == 0) {
-      final customIdx = (index ~/ 2) % _customAdSlides.length;
-      return _buildCustomAdSlide(_customAdSlides[customIdx]);
-    } else {
-      final defaultIdx = (index ~/ 2) % 3;
-      if (defaultIdx == 0) return _buildFullscreenSlide0();
-      if (defaultIdx == 1) return _buildFullscreenSlide1();
-      return _buildFullscreenSlide2();
-    }
+    final slide = entry['slide'] as Map<String, dynamic>;
+    return _buildCustomAdSlide(slide);
   }
 
   /// Signage Slide 0: How to Play & Join on Mobile Phone (Player Focus)

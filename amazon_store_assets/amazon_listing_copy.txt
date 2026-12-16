@@ -69,9 +69,12 @@ FIRE TV ASSETS:
 • Fire TV Screenshot 1: fire_tv_screenshot_1.png (1920 x 1080 px) - Live Question & Leaderboard Stage
 • Fire TV Screenshot 2: fire_tv_screenshot_2.png (1920 x 1080 px) - Round Completed & Top 3 Winners Celebration
 • Fire TV Screenshot 3: fire_tv_screenshot_3.png (1920 x 1080 px) - Waiting Lobby & Scan-to-Join Screen
+• Fire TV Screenshot 4: fire_tv_screenshot_4.png (1920 x 1080 px) - Live Answer Reveal
+• Fire TV Screenshot 5: fire_tv_screenshot_5.png (1920 x 1080 px) - Pre-Game Countdown Screen
+• Fire TV Screenshot 6: fire_tv_screenshot_6.png (1920 x 1080 px) - Fullscreen Bar Signage & How to Play
 • Fire TV Background: fire_tv_background_1920x1080.png (1920 x 1080 px) - Ambient Catalog Backdrop
 • Featured Content Logo: featured_content_logo.png (640 x 260 px) - Transparent Brand Logo
-• Featured Content Background: featured_content_background.png (1920 x 1080 px) - Cinematic Spotlight Backdrop
+• Featured Content Background: featured_content_background.png (1920 x 720 px) - Cinematic Spotlight Backdrop
 
 TABLET & MOBILE ASSETS:
 • Tablet Screenshot 1: tablet_screenshot_1.png (1920 x 1200 px) - Live Player Question Screen

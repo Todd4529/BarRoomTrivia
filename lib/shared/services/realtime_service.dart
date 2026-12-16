@@ -995,12 +995,24 @@ class RealtimeService {
     } catch (_) {}
 
     try {
-      SupabaseConfig.client.from('game_sessions').upsert({
-        'room_code': norm,
+      final updateFields = <String, dynamic>{
         'is_ad_mode_active': isAdModeActive,
         if (adSlideDurationSeconds != null) 'ad_slide_duration_seconds': adSlideDurationSeconds,
         'updated_at': DateTime.now().toIso8601String(),
-      }, onConflict: 'room_code').then((_) {}).catchError((_) {});
+      };
+      SupabaseConfig.client
+          .from('game_sessions')
+          .update(updateFields)
+          .eq('room_code', norm)
+          .select('room_code')
+          .then((res) {
+        if (res is List && res.isEmpty) {
+          SupabaseConfig.client.from('game_sessions').upsert({
+            'room_code': norm,
+            ...updateFields,
+          }, onConflict: 'room_code').then((_) {}).catchError((_) {});
+        }
+      }).catchError((_) {});
     } catch (_) {}
   }
 
@@ -1016,7 +1028,7 @@ class RealtimeService {
       'slides': slides,
       'isAdModeActive': isAdModeActive,
       'is_ad_mode_active': isAdModeActive,
-      'ad_slide_duration_seconds': adSlideDurationSeconds ?? 15,
+      'ad_slide_duration_seconds': adSlideDurationSeconds ?? 20,
       'slidesCount': slides.length,
       'room_code': norm,
       'timestamp': DateTime.now().millisecondsSinceEpoch,

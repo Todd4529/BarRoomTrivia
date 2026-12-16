@@ -75,4 +75,7 @@ ANDROID TV STORE LISTING:
   e:\Coding\BarRoomTrivia\assets\google_play_store\tv_screenshot_1.png (Live Question & Leaderboard Stage)
   e:\Coding\BarRoomTrivia\assets\google_play_store\tv_screenshot_2.png (Round Completed & Top 3 Winners)
   e:\Coding\BarRoomTrivia\assets\google_play_store\tv_screenshot_3.png (Waiting Lobby & Scan-to-Join Screen)
+  e:\Coding\BarRoomTrivia\assets\google_play_store\tv_screenshot_4.png (Live Answer Reveal)
+  e:\Coding\BarRoomTrivia\assets\google_play_store\tv_screenshot_5.png (Pre-Game Countdown Screen)
+  e:\Coding\BarRoomTrivia\assets\google_play_store\tv_screenshot_6.png (Fullscreen Bar Signage & How to Play)
 ================================================================================

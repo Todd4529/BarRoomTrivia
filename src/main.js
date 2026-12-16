@@ -153,10 +153,13 @@ let currentGameState = 'LOBBY';
 // Ad Display Signage Mode State - Default OFF when first loading host controls
 let isAdModeActive = false;
 const VALID_AD_DURATIONS = [10, 20, 30, 60];
-let adSlideDurationSeconds = parseInt(safeStorage.getItem('bar_trivia_ad_duration') || '20', 10);
+const DEFAULT_AD_DURATION_SECONDS = 20;
+const OFFICIAL_AD_DURATION_SECONDS = 20;
+const USER_ADS_PER_OFFICIAL_AD = 2;
+let adSlideDurationSeconds = parseInt(safeStorage.getItem('bar_trivia_ad_duration') || String(DEFAULT_AD_DURATION_SECONDS), 10);
 if (isNaN(adSlideDurationSeconds) || !VALID_AD_DURATIONS.includes(adSlideDurationSeconds)) {
-  adSlideDurationSeconds = 20;
-  safeStorage.setItem('bar_trivia_ad_duration', '20');
+  adSlideDurationSeconds = DEFAULT_AD_DURATION_SECONDS;
+  safeStorage.setItem('bar_trivia_ad_duration', String(DEFAULT_AD_DURATION_SECONDS));
 }
 let customAdSlides = [];
 let currentAdSlideIndex = 0;
@@ -165,6 +168,9 @@ let adProgressBarInterval = null;
 let pauseAdTimeout = null;
 let isPauseTimeoutAdActive = false;
 let pausedAtEpochMs = 0;
+let lastLocalAdSlidesMutationMs = 0;
+let isAdSlidesWriteInFlight = false;
+let lastLocalPauseEpochMs = 0;
 
 // Screen WakeLock to prevent mobile browsers (Safari / Chrome) from sleeping during game
 let screenWakeLock = null;
@@ -3691,6 +3697,7 @@ function initHostControls() {
     updateHostEngineUI('PAUSED');
     updateHostManualDock();
     const pausedNowEpoch = Date.now();
+    lastLocalPauseEpochMs = pausedNowEpoch;
     handlePauseAdTimeout(pausedNowEpoch);
     onGamePaused({
       remaining_question_seconds: pausedRemainingQuestionSeconds,
@@ -3720,19 +3727,29 @@ function initHostControls() {
     });
     syncTvSignageDisplay();
 
-    safeSupabaseWrite(() => supabase.from('game_sessions').upsert({
-      room_code: currentRoomCode,
+    const normPauseRoom = (currentRoomCode || 'TRIV').toUpperCase().trim();
+    const pausePayload = {
+      room_code: normPauseRoom,
       status: 'paused',
       current_round: pausedRound,
       current_question_index: pausedQuestionIndex,
       remaining_question_seconds: pausedRemainingQuestionSeconds,
       paused_at: new Date(pausedNowEpoch).toISOString(),
       updated_at: new Date(pausedNowEpoch).toISOString()
-    }, { onConflict: 'room_code' }));
+    };
+    safeSupabaseWrite(async () => {
+      const res = await supabase.from('game_sessions').upsert(pausePayload, { onConflict: 'room_code' });
+      if (res && res.error) {
+        const { paused_at: _omitPausedAt, ...fallbackPayload } = pausePayload;
+        return supabase.from('game_sessions').upsert(fallbackPayload, { onConflict: 'room_code' });
+      }
+      return res;
+    });
   }
 
   function resumeGameEngine() {
     if (isAutomatedEngineRunning) return;
+    lastLocalPauseEpochMs = 0;
     clearPauseAdTimeout();
     isAutomatedEngineRunning = true;
     isLocalHostEngineMaster = true;
@@ -4360,7 +4377,13 @@ function initHostControls() {
           setSoundEffectsEnabled(Boolean(session.is_sound_enabled), false);
         }
         const now = Date.now();
-        if (session.status === 'pre_game_countdown') {
+        const isLocallyPausedRecently = currentGameState === 'PAUSED' &&
+          session.status !== 'paused' &&
+          session.status !== 'resuming' &&
+          (now - lastLocalPauseEpochMs) < 15000;
+        if (isLocallyPausedRecently) {
+          // Keep host paused until explicit resume or pause grace window expires
+        } else if (session.status === 'pre_game_countdown') {
           let startsAt = session.starts_at;
           if (typeof startsAt === 'string') {
             const parsed = Date.parse(startsAt);
@@ -4484,20 +4507,22 @@ function initHostControls() {
           }
         }
 
-        if (Array.isArray(session.ad_slides)) {
+        if (Array.isArray(session.ad_slides) && !isAdSlidesWriteInFlight && (Date.now() - lastLocalAdSlidesMutationMs) >= 8000) {
           const remoteSlides = session.ad_slides;
           const isDifferent = !customAdSlides || customAdSlides.length !== remoteSlides.length ||
             remoteSlides.some((s, idx) => !customAdSlides[idx] || (customAdSlides[idx].id || customAdSlides[idx].dataUrl) !== (s.id || s.dataUrl));
           if (isDifferent) {
             customAdSlides = remoteSlides;
             if (customAdSlides.length === 0) {
+              currentAdSlideIndex = 0;
               idbAdStorage.clearSlides().catch(() => {});
               safeStorage.removeItem('bar_trivia_custom_ad_slides');
+              safeStorage.removeItem('bar_trivia_ad_slides_fallback');
             } else {
               idbAdStorage.saveSlides(customAdSlides).catch(() => {});
             }
             renderHostAdGallery();
-            syncTvSignageDisplay();
+            syncTvSignageDisplay(true);
           }
         }
       }
@@ -4803,9 +4828,9 @@ async function renderPdfFileToSlides(file) {
     tempCanvas.height = viewport.height;
     await page.render({ canvasContext: tempCtx, viewport }).promise;
 
-    // Compose onto 16:9 Landscape Canvas (1920x1080)
-    const targetW = 1920;
-    const targetH = 1080;
+    // Compose onto 16:9 Landscape Canvas (1280x720) for fast multi-slide cross-device sync
+    const targetW = 1280;
+    const targetH = 720;
     const landscapeCanvas = document.createElement('canvas');
     const lCtx = landscapeCanvas.getContext('2d');
     landscapeCanvas.width = targetW;
@@ -4852,8 +4877,8 @@ async function renderPdfFileToSlides(file) {
       lCtx.drawImage(tempCanvas, drawX, drawY, drawW, drawH);
     }
 
-    // Export as optimized JPEG (0.75) for crisp text and fast cross-device sync
-    const dataUrl = landscapeCanvas.toDataURL('image/jpeg', 0.75);
+    // Export as optimized JPEG (0.68) for crisp text and fast multi-slide cross-device sync
+    const dataUrl = landscapeCanvas.toDataURL('image/jpeg', 0.68);
     slides.push({
       id: `slide_${Date.now()}_${pageNum}_${Math.random().toString(36).substring(2, 6)}`,
       name: file.name,
@@ -4876,8 +4901,8 @@ async function renderImageFileToSlide(file) {
       const img = new Image();
       img.onload = () => {
         try {
-          const targetW = 1920;
-          const targetH = 1080;
+          const targetW = 1280;
+          const targetH = 720;
           const canvas = document.createElement('canvas');
           canvas.width = targetW;
           canvas.height = targetH;
@@ -4927,7 +4952,7 @@ async function renderImageFileToSlide(file) {
             ctx.drawImage(img, drawX, drawY, drawW, drawH);
           }
 
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.68);
           resolve([{
             id: `slide_${Date.now()}_1_${Math.random().toString(36).substring(2, 6)}`,
             name: file.name,
@@ -5597,6 +5622,13 @@ function getOfficialBarRoomsTriviaAdSlide() {
   return (slides && slides.length > 0) ? slides[0] : null;
 }
 
+function isOfficialSystemAdSlide(slide) {
+  return Boolean(
+    slide &&
+    (slide.isSystemPermanent || slide.type === 'system' || String(slide.id || '').startsWith(OFFICIAL_SYSTEM_AD_ID))
+  );
+}
+
 function getAllActiveAdSlides() {
   const officialSlides = getOfficialBarRoomsTriviaAdSlides() || [];
   const validCustomSlides = (customAdSlides || []).filter(s => s && (s.dataUrl || s.data_url || s.url || s.image_url));
@@ -5604,13 +5636,26 @@ function getAllActiveAdSlides() {
   if (!validCustomSlides || validCustomSlides.length === 0) {
     return officialSlides;
   }
-  // When host has uploaded custom ads, display ALL custom ads!
-  // Append 1 official promo slide at the end of the custom cycle so the host's ads are never diluted or repeatedly duplicated.
-  const officialPromo = officialSlides[0];
-  if (officialPromo && validCustomSlides.length > 0) {
-    return [...validCustomSlides, officialPromo];
+  if (!officialSlides || officialSlides.length === 0) {
+    return validCustomSlides;
   }
-  return validCustomSlides;
+  // User-uploaded ads always take priority first, with 1 Bar Rooms Trivia ad rotated in after every 2 user ads (or 1-for-1 when only 1 user ad exists).
+  const groupSize = validCustomSlides.length === 1 ? 1 : USER_ADS_PER_OFFICIAL_AD;
+  const rotation = [];
+  let customCursor = 0;
+  let officialCursor = 0;
+  while (rotation.length < 60) {
+    for (let i = 0; i < groupSize; i++) {
+      rotation.push(validCustomSlides[customCursor % validCustomSlides.length]);
+      customCursor++;
+    }
+    rotation.push(officialSlides[officialCursor % officialSlides.length]);
+    officialCursor++;
+    if (customCursor >= validCustomSlides.length && (customCursor % validCustomSlides.length) === 0 && officialCursor >= officialSlides.length) {
+      break;
+    }
+  }
+  return rotation;
 }
 
 function handlePauseAdTimeout(pausedAt) {
@@ -5718,6 +5763,10 @@ function syncTvSignageDisplay(forceRestartRotation = false) {
   const shouldShowAds = (isPausedAd || isIntermission || (!isGameRunning && isAdModeActive)) && (allSlides && allSlides.length > 0);
 
   if (shouldShowAds) {
+    const wasAdScreenHidden = tvAdScreen ? tvAdScreen.classList.contains('hidden') : false;
+    if (wasAdScreenHidden) {
+      currentAdSlideIndex = 0;
+    }
     if (tvPromoScreen) tvPromoScreen.classList.add('hidden');
     if (tvLiveGrid) tvLiveGrid.classList.add('hidden');
     if (tvAdScreen) tvAdScreen.classList.remove('hidden');
@@ -5800,7 +5849,11 @@ function startTvAdSignageRotation() {
     progressFill.style.transition = 'none';
   }
 
-  const totalMs = (adSlideDurationSeconds || 10) * 1000;
+  const activeSlide = allSlides[currentAdSlideIndex];
+  const slideDurationSeconds = isOfficialSystemAdSlide(activeSlide)
+    ? OFFICIAL_AD_DURATION_SECONDS
+    : (adSlideDurationSeconds || DEFAULT_AD_DURATION_SECONDS);
+  const totalMs = slideDurationSeconds * 1000;
 
   if (adProgressBarInterval) clearInterval(adProgressBarInterval);
   const startMs = Date.now();
@@ -6015,37 +6068,84 @@ function renderHostAdGallery() {
 
 async function removeCustomAdSlide(customIndex) {
   if (customIndex < 0 || customIndex >= customAdSlides.length) return;
+  lastLocalAdSlidesMutationMs = Date.now();
   customAdSlides.splice(customIndex, 1);
   const allSlides = getAllActiveAdSlides();
-  if (currentAdSlideIndex >= allSlides.length) {
+  if (customAdSlides.length === 0 || currentAdSlideIndex >= allSlides.length) {
     currentAdSlideIndex = 0;
   }
-  await idbAdStorage.saveSlides(customAdSlides);
-  try {
-    if (customAdSlides.length > 0) {
+  if (customAdSlides.length > 0) {
+    await idbAdStorage.saveSlides(customAdSlides);
+    try {
       safeStorage.setItem('bar_trivia_custom_ad_slides', JSON.stringify(customAdSlides.slice(0, 5)));
-    } else {
+    } catch (_) {}
+  } else {
+    await idbAdStorage.clearSlides();
+    try {
       safeStorage.removeItem('bar_trivia_custom_ad_slides');
-    }
-  } catch (_) {}
+      safeStorage.removeItem('bar_trivia_ad_slides_fallback');
+    } catch (_) {}
+  }
   renderHostAdGallery();
-  broadcastAdSlidesUpdated();
-  syncTvSignageDisplay();
+  stopTvAdSignageRotation();
+  displayAdSlide(currentAdSlideIndex, true);
+  syncTvSignageDisplay(true);
+  await broadcastAdSlidesUpdated();
 }
 
 async function clearAllAdSlides() {
+  lastLocalAdSlidesMutationMs = Date.now();
   customAdSlides = [];
   currentAdSlideIndex = 0;
   await idbAdStorage.clearSlides();
   try {
     safeStorage.removeItem('bar_trivia_custom_ad_slides');
+    safeStorage.removeItem('bar_trivia_ad_slides_fallback');
   } catch (_) {}
   renderHostAdGallery();
-  broadcastAdSlidesUpdated();
-  syncTvSignageDisplay();
+  stopTvAdSignageRotation();
+  displayAdSlide(0, true);
+  syncTvSignageDisplay(true);
+  await broadcastAdSlidesUpdated();
 }
 
 // 8. Cross-Device Realtime & Channel Broadcasting
+async function persistAdSettingsToSupabase({ includeSlides = true } = {}) {
+  if (typeof supabase === 'undefined' || !supabase) return;
+  const roomCode = (currentRoomCode || 'TRIV').toUpperCase().trim();
+  const updateFields = {
+    is_ad_mode_active: isAdModeActive,
+    ad_slide_duration_seconds: adSlideDurationSeconds || DEFAULT_AD_DURATION_SECONDS,
+    updated_at: new Date().toISOString()
+  };
+  if (includeSlides) {
+    updateFields.ad_slides = customAdSlides;
+  }
+
+  isAdSlidesWriteInFlight = true;
+  lastLocalAdSlidesMutationMs = Date.now();
+  try {
+    await safeSupabaseWrite(async () => {
+      const updateRes = await supabase
+        .from('game_sessions')
+        .update(updateFields)
+        .eq('room_code', roomCode)
+        .select('room_code');
+      if (!updateRes?.error && Array.isArray(updateRes?.data) && updateRes.data.length > 0) {
+        return updateRes;
+      }
+      return supabase.from('game_sessions').upsert({
+        room_code: roomCode,
+        ...updateFields,
+        ...(currentGameState === 'PAUSED' ? { status: 'paused' } : {})
+      }, { onConflict: 'room_code' });
+    });
+  } finally {
+    isAdSlidesWriteInFlight = false;
+    lastLocalAdSlidesMutationMs = Date.now();
+  }
+}
+
 function broadcastAdModeChange() {
   const allSlides = getAllActiveAdSlides();
   const payload = {
@@ -6062,16 +6162,10 @@ function broadcastAdModeChange() {
     console.warn('Ad mode broadcast error:', e);
   }
 
-  safeSupabaseWrite(() => supabase.from('game_sessions').upsert({
-    room_code: (currentRoomCode || 'TRIV').toUpperCase(),
-    is_ad_mode_active: isAdModeActive,
-    ad_slides: customAdSlides,
-    ad_slide_duration_seconds: adSlideDurationSeconds,
-    updated_at: new Date().toISOString()
-  }, { onConflict: 'room_code' }));
+  persistAdSettingsToSupabase({ includeSlides: false }).catch(() => {});
 }
 
-function broadcastAdSlidesUpdated() {
+async function broadcastAdSlidesUpdated() {
   const allSlides = getAllActiveAdSlides();
   try {
     channel.postMessage({
@@ -6083,27 +6177,34 @@ function broadcastAdSlidesUpdated() {
         slidesCount: allSlides.length
       }
     });
-    broadcastRealtimeEvent('ad_slides_updated', {
-      slides: customAdSlides,
-      slidesCount: allSlides.length,
-      isAdModeActive,
-      adSlideDurationSeconds
-    });
+  } catch (e) {
+    console.warn('Ad slides local channel error:', e);
+  }
+
+  await persistAdSettingsToSupabase({ includeSlides: true });
+
+  try {
+    const serialized = JSON.stringify(customAdSlides || []);
+    if (serialized.length <= 55000) {
+      broadcastRealtimeEvent('ad_slides_updated', {
+        slides: customAdSlides,
+        slidesCount: allSlides.length,
+        isAdModeActive,
+        adSlideDurationSeconds
+      });
+    } else {
+      broadcastRealtimeEvent('ad_slides_updated', {
+        slidesSyncRequired: true,
+        slidesCount: allSlides.length,
+        customSlidesCount: customAdSlides.length,
+        isAdModeActive,
+        adSlideDurationSeconds,
+        updatedAt: Date.now()
+      });
+    }
   } catch (e) {
     console.warn('Ad slides broadcast error:', e);
   }
-
-  try {
-    if (typeof supabase !== 'undefined' && supabase) {
-      supabase.from('game_sessions').upsert({
-        room_code: (currentRoomCode || 'TRIV').toUpperCase(),
-        is_ad_mode_active: isAdModeActive,
-        ad_slides: customAdSlides,
-        ad_slide_duration_seconds: adSlideDurationSeconds,
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'room_code' }).then(() => {}).catch(() => {});
-    }
-  } catch (_) {}
 }
 
 function onAdModeToggled(payload) {
@@ -6144,12 +6245,30 @@ function onAdModeToggled(payload) {
 
 async function onAdSlidesUpdated(payload) {
   onAdModeToggled(payload);
+  let effectivePayload = payload;
+  if (effectivePayload && effectivePayload.slidesSyncRequired && !Array.isArray(effectivePayload.slides)) {
+    try {
+      if (typeof supabase !== 'undefined' && supabase && isSupabaseReachable()) {
+        const roomCode = (currentRoomCode || 'TRIV').toUpperCase().trim();
+        const { data } = await supabase
+          .from('game_sessions')
+          .select('ad_slides')
+          .eq('room_code', roomCode)
+          .maybeSingle();
+        if (data && Array.isArray(data.ad_slides)) {
+          effectivePayload = { ...effectivePayload, slides: data.ad_slides };
+        }
+      }
+    } catch (_) {}
+  }
+
   let slidesChanged = false;
-  if (payload && Array.isArray(payload.slides)) {
-    const newSlides = payload.slides;
+  if (effectivePayload && Array.isArray(effectivePayload.slides)) {
+    const newSlides = effectivePayload.slides;
     const sameLength = customAdSlides && customAdSlides.length === newSlides.length;
     const sameIds = sameLength && newSlides.every((s, i) => customAdSlides[i] && (customAdSlides[i].id || customAdSlides[i].dataUrl) === (s.id || s.dataUrl));
     if (!sameIds) {
+      lastLocalAdSlidesMutationMs = Date.now();
       customAdSlides = newSlides;
       slidesChanged = true;
       if (customAdSlides.length > 0) {
@@ -6162,6 +6281,7 @@ async function onAdSlidesUpdated(payload) {
         await idbAdStorage.clearSlides();
         try {
           safeStorage.removeItem('bar_trivia_custom_ad_slides');
+          safeStorage.removeItem('bar_trivia_ad_slides_fallback');
         } catch (_) {}
       }
     }
@@ -6264,6 +6384,7 @@ function initHostAdSettings() {
       }
 
       if (newSlides.length > 0) {
+        lastLocalAdSlidesMutationMs = Date.now();
         customAdSlides.push(...newSlides);
         await idbAdStorage.saveSlides(customAdSlides);
         try {
@@ -6283,11 +6404,10 @@ function initHostAdSettings() {
         const newSlideId = newSlides[0]?.id;
         const targetIdx = allSlides.findIndex(s => s.id === newSlideId);
         currentAdSlideIndex = (targetIdx !== -1) ? targetIdx : 0;
-        broadcastAdSlidesUpdated();
         stopTvAdSignageRotation();
         displayAdSlide(currentAdSlideIndex, true);
-        startTvAdSignageRotation();
         syncTvSignageDisplay(true);
+        await broadcastAdSlidesUpdated();
 
         if (uploadStatus) {
           uploadStatus.textContent = `✅ Successfully added ${newSlides.length} custom slide(s)!`;
@@ -9084,20 +9204,22 @@ function initPlayerControls() {
               }
             }
           }
-          if (Array.isArray(session.ad_slides)) {
+          if (Array.isArray(session.ad_slides) && !isAdSlidesWriteInFlight && (Date.now() - lastLocalAdSlidesMutationMs) >= 8000) {
             const remoteSlides = session.ad_slides;
             const isDifferent = !customAdSlides || customAdSlides.length !== remoteSlides.length ||
               remoteSlides.some((s, idx) => !customAdSlides[idx] || (customAdSlides[idx].id || customAdSlides[idx].dataUrl) !== (s.id || s.dataUrl));
             if (isDifferent) {
               customAdSlides = remoteSlides;
               if (customAdSlides.length === 0) {
+                currentAdSlideIndex = 0;
                 idbAdStorage.clearSlides().catch(() => {});
                 safeStorage.removeItem('bar_trivia_custom_ad_slides');
+                safeStorage.removeItem('bar_trivia_ad_slides_fallback');
               } else {
                 idbAdStorage.saveSlides(customAdSlides).catch(() => {});
               }
               renderHostAdGallery();
-              syncTvSignageDisplay();
+              syncTvSignageDisplay(true);
             }
           }
           if (session.status === 'paused') {

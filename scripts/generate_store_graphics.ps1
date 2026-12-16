@@ -292,17 +292,17 @@ $bmp.Save("$amazonDir\featured_content_logo.png", [System.Drawing.Imaging.ImageF
 $bmp.Dispose()
 Write-Host "Saved $amazonDir\featured_content_logo.png"
 
-# 6. Featured Content Background (1920x1080) - Rich Dark Slate Spotlight Backdrop
-$bmp = New-Object System.Drawing.Bitmap(1920, 1080, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+# 6. Featured Content Background (1920x720) - Rich Dark Slate Spotlight Backdrop
+$bmp = New-Object System.Drawing.Bitmap(1920, 720, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-Draw-DarkSlateBg $g 1920 1080
-Draw-SoftGlow $g 450 260 560 56 189 248 45
-Draw-SoftGlow $g 1450 380 540 245 158 11 38
-Draw-SoftGlow $g 1100 840 500 129 140 248 34
+Draw-DarkSlateBg $g 1920 720
+Draw-SoftGlow $g 450 200 500 56 189 248 45
+Draw-SoftGlow $g 1450 280 480 245 158 11 38
+Draw-SoftGlow $g 1100 560 440 129 140 248 34
 $pGrid2 = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(16, 56, 189, 248), 2)
 for ($rx = 180; $rx -le 1920; $rx += 160) {
-    $g.DrawLine($pGrid2, $rx, 0, $rx - 260, 1080)
+    $g.DrawLine($pGrid2, $rx, 0, $rx - 180, 720)
 }
 $pGrid2.Dispose()
 $g.Dispose()
