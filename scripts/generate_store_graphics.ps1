@@ -89,14 +89,10 @@ function Draw-TvBanner {
     param($img, [string]$outPath)
     $cCyan   = [System.Drawing.Color]::FromArgb(255, 56, 189, 248)  # #38BDF8
     $cYellow = [System.Drawing.Color]::FromArgb(255, 245, 158, 11)  # #F59E0B
-    $cGreen  = [System.Drawing.Color]::FromArgb(255, 16, 185, 129)  # #10B981
     $cWhite  = [System.Drawing.Color]::White
-    $cMuted  = [System.Drawing.Color]::FromArgb(255, 148, 163, 184) # #94A3B8
 
-    $bCyan   = New-Object System.Drawing.SolidBrush($cCyan)
     $bYellow = New-Object System.Drawing.SolidBrush($cYellow)
     $bWhite  = New-Object System.Drawing.SolidBrush($cWhite)
-    $bMuted  = New-Object System.Drawing.SolidBrush($cMuted)
 
     $bmp = New-Object System.Drawing.Bitmap(1280, 720, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -105,56 +101,32 @@ function Draw-TvBanner {
     $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
 
     Draw-DarkSlateBg $g 1280 720
-    Draw-SoftGlow $g 295 360 360 56 189 248 52
-    Draw-SoftGlow $g 980 220 340 245 158 11 36
-    Draw-SoftGlow $g 880 610 320 244 63 94 28
+    Draw-SoftGlow $g 315 360 390 56 189 248 56
+    Draw-SoftGlow $g 940 280 380 245 158 11 40
+    Draw-SoftGlow $g 920 560 320 244 63 94 26
 
     $pFrame = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(100, 56, 189, 248), 3)
     Draw-RoundedRect $g $pFrame 28 28 1224 664 32
     $pFrame.Dispose()
 
-    $pLogoGlow = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(190, 56, 189, 248), 5)
-    Draw-RoundedLogo $g $img 105 170 380 56
-    Draw-RoundedRect $g $pLogoGlow 105 170 380 380 56
+    $pLogoGlow = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(200, 56, 189, 248), 6)
+    Draw-RoundedLogo $g $img 95 160 400 60
+    Draw-RoundedRect $g $pLogoGlow 95 160 400 400 60
     $pLogoGlow.Dispose()
 
-    $bPillBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(40, 56, 189, 248))
-    $pPill = New-Object System.Drawing.Pen($cCyan, 2)
-    Fill-RoundedRect $g $bPillBg 540 165 370 46 23
-    Draw-RoundedRect $g $pPill 540 165 370 46 23
-    $fPill = New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Bold)
-    $g.DrawString('LIVE MULTIPLAYER TV GAME', $fPill, $bCyan, 566, 175)
-    $bPillBg.Dispose(); $pPill.Dispose(); $fPill.Dispose()
-
-    $fTitle = New-Object System.Drawing.Font('Segoe UI', 74, [System.Drawing.FontStyle]::Bold)
-    $fSubTitle = New-Object System.Drawing.Font('Segoe UI', 84, [System.Drawing.FontStyle]::Bold)
-    $fTag = New-Object System.Drawing.Font('Segoe UI', 19, [System.Drawing.FontStyle]::Bold)
-    $g.DrawString('BAR ROOMS', $fTitle, $bWhite, 530, 225)
-    $g.DrawString('TRIVIA', $fSubTitle, $bYellow, 530, 325)
-    $g.DrawString('Scan QR on Your Phone  •  Play Together on the Big Screen', $fTag, $bMuted, 538, 468)
-    $fTitle.Dispose(); $fSubTitle.Dispose(); $fTag.Dispose()
-
-    $chips = @(
-        @{ Text='20 GENRES'; Color=$cCyan; X=538; W=155 },
-        @{ Text='NO PHONE APP'; Color=$cGreen; X=708; W=190 },
-        @{ Text='LIVE LEADERBOARD'; Color=$cYellow; X=913; W=235 }
-    )
-    $fChip = New-Object System.Drawing.Font('Segoe UI', 13, [System.Drawing.FontStyle]::Bold)
-    foreach ($ch in $chips) {
-        $cb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(32, $ch.Color.R, $ch.Color.G, $ch.Color.B))
-        $cp = New-Object System.Drawing.Pen($ch.Color, 2)
-        $ct = New-Object System.Drawing.SolidBrush($ch.Color)
-        Fill-RoundedRect $g $cb $ch.X 522 $ch.W 44 12
-        Draw-RoundedRect $g $cp $ch.X 522 $ch.W 44 12
-        $g.DrawString($ch.Text, $fChip, $ct, ($ch.X + 18), 533)
-        $cb.Dispose(); $cp.Dispose(); $ct.Dispose()
-    }
-    $fChip.Dispose()
+    $fTitle = New-Object System.Drawing.Font('Segoe UI', 72, [System.Drawing.FontStyle]::Bold)
+    $fSubTitle = New-Object System.Drawing.Font('Segoe UI', 92, [System.Drawing.FontStyle]::Bold)
+    $bShadow = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(140, 0, 0, 0))
+    $g.DrawString('BAR ROOMS', $fTitle, $bShadow, 541, 232)
+    $g.DrawString('BAR ROOMS', $fTitle, $bWhite, 535, 226)
+    $g.DrawString('TRIVIA', $fSubTitle, $bShadow, 541, 342)
+    $g.DrawString('TRIVIA', $fSubTitle, $bYellow, 535, 336)
+    $bShadow.Dispose(); $fTitle.Dispose(); $fSubTitle.Dispose()
 
     $g.Dispose()
     $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
-    $bCyan.Dispose(); $bYellow.Dispose(); $bWhite.Dispose(); $bMuted.Dispose()
+    $bYellow.Dispose(); $bWhite.Dispose()
     Write-Host "Saved $outPath"
 }
 

@@ -76,6 +76,16 @@ class _TvDisplayViewState extends State<TvDisplayView> {
   int _adSlideDurationSeconds = 20;
   List<Map<String, dynamic>> _customAdSlides = [];
   final Map<String, Uint8List> _adImageBytesCache = {};
+  String? _incomingAdBatchId;
+  int _incomingAdBatchTotal = 0;
+  final Map<int, Map<String, dynamic>> _incomingAdChunks = {};
+
+  ValueKey<String> _currentAdSlideKey() {
+    final entries = _buildAdRotationEntries();
+    if (entries.isEmpty) return ValueKey('ad_${_adSlideIndex}_empty');
+    final safeIdx = _adSlideIndex % entries.length;
+    return ValueKey('ad_${_adSlideIndex}_${entries[safeIdx]['key']}');
+  }
 
   List<Map<String, dynamic>> _buildAdRotationEntries() {
     if (_customAdSlides.isEmpty) {
@@ -277,8 +287,11 @@ class _TvDisplayViewState extends State<TvDisplayView> {
             .timeout(const Duration(seconds: 5));
 
         final resStatus = res?['status']?.toString();
+        final hasNoCustomSlides = res == null ||
+            res['ad_slides'] == null ||
+            (res['ad_slides'] is List && (res['ad_slides'] as List).isEmpty);
         final isIdleState = !_isGameActive && !_isPreGameCountdown && !_isInterRoundPhase;
-        final needsHostFallback = res == null || resStatus == 'lobby' || resStatus == 'waiting_for_host';
+        final needsHostFallback = res == null || resStatus == 'lobby' || resStatus == 'waiting_for_host' || hasNoCustomSlides;
         if (isIdleState &&
             needsHostFallback &&
             RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(_authorizedHostId)) {
@@ -288,6 +301,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
                 .select()
                 .eq('host_id', _authorizedHostId)
                 .inFilter('status', [
+                  'lobby',
                   'pre_game_countdown',
                   'question_active',
                   'active_reading',
@@ -1180,17 +1194,72 @@ class _TvDisplayViewState extends State<TvDisplayView> {
       },
       onAdSlidesUpdatedBroadcast: (payload) async {
         if (!mounted) return;
+        if (payload['event'] == 'ad_slide_chunk' || payload['isChunk'] == true) {
+          final batchId = payload['batchId']?.toString();
+          final index = int.tryParse(payload['index']?.toString() ?? '');
+          final total = int.tryParse(payload['total']?.toString() ?? '');
+          final rawSlide = payload['slide'];
+          if (batchId != null && index != null && total != null && total > 0 && rawSlide is Map) {
+            if (_incomingAdBatchId != batchId) {
+              _incomingAdBatchId = batchId;
+              _incomingAdBatchTotal = total;
+              _incomingAdChunks.clear();
+            }
+            _incomingAdChunks[index] = Map<String, dynamic>.from(rawSlide);
+            if (_incomingAdChunks.length >= _incomingAdBatchTotal) {
+              final assembled = <Map<String, dynamic>>[];
+              for (int i = 0; i < _incomingAdBatchTotal; i++) {
+                final chunkSlide = _incomingAdChunks[i];
+                if (chunkSlide != null) assembled.add(chunkSlide);
+              }
+              _incomingAdChunks.clear();
+              if (assembled.length == _incomingAdBatchTotal) {
+                payload = {
+                  ...payload,
+                  'slides': assembled,
+                };
+              } else {
+                return;
+              }
+            } else {
+              return;
+            }
+          }
+        }
+
         dynamic rawSlides = payload['slides'];
         if (payload['slidesSyncRequired'] == true && rawSlides is! List) {
           try {
-            final res = await SupabaseConfig.client
-                .from('game_sessions')
-                .select('ad_slides')
-                .eq('room_code', _displayRoomCode)
-                .maybeSingle()
-                .timeout(const Duration(seconds: 5));
-            if (res != null && res['ad_slides'] is List) {
-              rawSlides = res['ad_slides'];
+            final payloadRoom = payload['room_code']?.toString().trim().toUpperCase();
+            final roomsToTry = <String>[
+              if (payloadRoom != null && payloadRoom.isNotEmpty) payloadRoom,
+              if (_displayRoomCode.isNotEmpty && _displayRoomCode != payloadRoom) _displayRoomCode,
+            ];
+            for (final r in roomsToTry) {
+              final res = await SupabaseConfig.client
+                  .from('game_sessions')
+                  .select('ad_slides')
+                  .eq('room_code', r)
+                  .maybeSingle()
+                  .timeout(const Duration(seconds: 5));
+              if (res != null && res['ad_slides'] is List) {
+                rawSlides = res['ad_slides'];
+                if ((rawSlides as List).isNotEmpty) break;
+              }
+            }
+            if ((rawSlides is! List || rawSlides.isEmpty) &&
+                RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(_authorizedHostId)) {
+              final hostRes = await SupabaseConfig.client
+                  .from('game_sessions')
+                  .select('ad_slides, room_code')
+                  .eq('host_id', _authorizedHostId)
+                  .order('updated_at', ascending: false)
+                  .limit(1)
+                  .maybeSingle()
+                  .timeout(const Duration(seconds: 5));
+              if (hostRes != null && hostRes['ad_slides'] is List) {
+                rawSlides = hostRes['ad_slides'];
+              }
             }
           } catch (_) {}
           if (!mounted) return;
@@ -2844,7 +2913,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
                 },
                 transitionBuilder: _buildAdSlideTransformation,
                 child: KeyedSubtree(
-                  key: ValueKey('ad_${_adSlideIndex}_${_buildAdRotationEntries()[_adSlideIndex % _buildAdRotationEntries().length]['key']}'),
+                  key: _currentAdSlideKey(),
                   child: _buildFullscreenAdSlide(_adSlideIndex),
                 ),
               ),
@@ -2900,7 +2969,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
 
   /// Dynamic Transformation Animation in between ad slides on TV screen
   Widget _buildAdSlideTransformation(Widget child, Animation<double> animation) {
-    final isIncoming = child.key == ValueKey(_adSlideIndex);
+    final isIncoming = child.key == _currentAdSlideKey() || child.key == ValueKey(_adSlideIndex);
     final transformMode = _adSlideIndex % 4;
 
     switch (transformMode) {

@@ -684,29 +684,6 @@ class _TvQrAuthViewState extends State<TvQrAuthView> with SingleTickerProviderSt
                       },
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    children: [
-                      TextButton.icon(
-                        onPressed: () => context.go('/auth'),
-                        icon: const Icon(Icons.login_rounded, size: 18, color: AppTheme.neonCyan),
-                        label: const Text(
-                          'SIGN IN DIRECTLY ON THIS DEVICE',
-                          style: TextStyle(color: AppTheme.neonCyan, fontWeight: FontWeight.bold, fontSize: 13),
-                        ),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => context.go('/hub'),
-                        icon: const Icon(Icons.apps_rounded, size: 18, color: Colors.white70),
-                        label: const Text(
-                          'OPEN MODE HUB',
-                          style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 13),
-                        ),
-                      ),
-                    ],
-                  ),
                   const SizedBox(height: 16),
                   Wrap(
                     crossAxisAlignment: WrapCrossAlignment.center,

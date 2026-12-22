@@ -171,6 +171,7 @@ let pausedAtEpochMs = 0;
 let lastLocalAdSlidesMutationMs = 0;
 let isAdSlidesWriteInFlight = false;
 let lastLocalPauseEpochMs = 0;
+const LOCAL_CLIENT_ID = `client_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 // Screen WakeLock to prevent mobile browsers (Safari / Chrome) from sleeping during game
 let screenWakeLock = null;
@@ -2914,6 +2915,23 @@ function handleRealtimeIncomingEvent(event, data) {
     onAdModeToggled(payload);
   } else if (normEvent === 'ad_slides_updated') {
     onAdSlidesUpdated(payload);
+  } else if (normEvent === 'ad_slide_chunk') {
+    if (payload && payload.batchId && payload.slide && typeof payload.index === 'number' && payload.total > 0) {
+      if (!window._webAdChunkBatch || window._webAdChunkBatch.id !== payload.batchId) {
+        window._webAdChunkBatch = { id: payload.batchId, total: payload.total, map: {} };
+      }
+      window._webAdChunkBatch.map[payload.index] = payload.slide;
+      if (Object.keys(window._webAdChunkBatch.map).length >= window._webAdChunkBatch.total) {
+        const assembled = [];
+        for (let i = 0; i < window._webAdChunkBatch.total; i++) {
+          if (window._webAdChunkBatch.map[i]) assembled.push(window._webAdChunkBatch.map[i]);
+        }
+        window._webAdChunkBatch = null;
+        if (assembled.length === payload.total) {
+          onAdSlidesUpdated({ ...payload, slides: assembled });
+        }
+      }
+    }
   } else if (normEvent === 'device_authorized') {
     if (payload && (payload.isAdModeActive !== undefined || payload.is_ad_mode_active !== undefined)) {
       onAdModeToggled({
@@ -4828,9 +4846,9 @@ async function renderPdfFileToSlides(file) {
     tempCanvas.height = viewport.height;
     await page.render({ canvasContext: tempCtx, viewport }).promise;
 
-    // Compose onto 16:9 Landscape Canvas (1280x720) for fast multi-slide cross-device sync
-    const targetW = 1280;
-    const targetH = 720;
+    // Compose onto 16:9 Landscape Canvas (1024x576) for fast multi-slide cross-device sync
+    const targetW = 1024;
+    const targetH = 576;
     const landscapeCanvas = document.createElement('canvas');
     const lCtx = landscapeCanvas.getContext('2d');
     landscapeCanvas.width = targetW;
@@ -4877,8 +4895,8 @@ async function renderPdfFileToSlides(file) {
       lCtx.drawImage(tempCanvas, drawX, drawY, drawW, drawH);
     }
 
-    // Export as optimized JPEG (0.68) for crisp text and fast multi-slide cross-device sync
-    const dataUrl = landscapeCanvas.toDataURL('image/jpeg', 0.68);
+    // Export as optimized JPEG (0.65) for crisp text and fast multi-slide cross-device sync
+    const dataUrl = landscapeCanvas.toDataURL('image/jpeg', 0.65);
     slides.push({
       id: `slide_${Date.now()}_${pageNum}_${Math.random().toString(36).substring(2, 6)}`,
       name: file.name,
@@ -4901,8 +4919,8 @@ async function renderImageFileToSlide(file) {
       const img = new Image();
       img.onload = () => {
         try {
-          const targetW = 1280;
-          const targetH = 720;
+          const targetW = 1024;
+          const targetH = 576;
           const canvas = document.createElement('canvas');
           canvas.width = targetW;
           canvas.height = targetH;
@@ -4952,7 +4970,7 @@ async function renderImageFileToSlide(file) {
             ctx.drawImage(img, drawX, drawY, drawW, drawH);
           }
 
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.68);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
           resolve([{
             id: `slide_${Date.now()}_1_${Math.random().toString(36).substring(2, 6)}`,
             name: file.name,
@@ -6134,8 +6152,10 @@ async function persistAdSettingsToSupabase({ includeSlides = true } = {}) {
       if (!updateRes?.error && Array.isArray(updateRes?.data) && updateRes.data.length > 0) {
         return updateRes;
       }
+      const hostId = safeStorage.getItem('bar_trivia_host_id');
       return supabase.from('game_sessions').upsert({
         room_code: roomCode,
+        ...(isUuid(hostId) ? { host_id: hostId } : {}),
         ...updateFields,
         ...(currentGameState === 'PAUSED' ? { status: 'paused' } : {})
       }, { onConflict: 'room_code' });
@@ -6167,6 +6187,7 @@ function broadcastAdModeChange() {
 
 async function broadcastAdSlidesUpdated() {
   const allSlides = getAllActiveAdSlides();
+  const mutationAt = lastLocalAdSlidesMutationMs || Date.now();
   try {
     channel.postMessage({
       type: 'AD_SLIDES_UPDATED',
@@ -6174,7 +6195,9 @@ async function broadcastAdSlidesUpdated() {
         slides: customAdSlides,
         isAdModeActive,
         adSlideDurationSeconds,
-        slidesCount: allSlides.length
+        slidesCount: allSlides.length,
+        senderClientId: LOCAL_CLIENT_ID,
+        mutationAt
       }
     });
   } catch (e) {
@@ -6185,20 +6208,42 @@ async function broadcastAdSlidesUpdated() {
 
   try {
     const serialized = JSON.stringify(customAdSlides || []);
-    if (serialized.length <= 55000) {
+    if (serialized.length <= 120000) {
       broadcastRealtimeEvent('ad_slides_updated', {
         slides: customAdSlides,
         slidesCount: allSlides.length,
         isAdModeActive,
-        adSlideDurationSeconds
+        adSlideDurationSeconds,
+        senderClientId: LOCAL_CLIENT_ID,
+        mutationAt
       });
     } else {
+      const batchId = `adbatch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      for (let i = 0; i < customAdSlides.length; i++) {
+        if (i > 0) {
+          await new Promise(resolve => setTimeout(resolve, 60));
+        }
+        broadcastRealtimeEvent('ad_slide_chunk', {
+          isChunk: true,
+          batchId,
+          index: i,
+          total: customAdSlides.length,
+          slide: customAdSlides[i],
+          isAdModeActive,
+          adSlideDurationSeconds,
+          senderClientId: LOCAL_CLIENT_ID,
+          mutationAt
+        });
+      }
       broadcastRealtimeEvent('ad_slides_updated', {
         slidesSyncRequired: true,
+        room_code: (currentRoomCode || 'TRIV').toUpperCase(),
         slidesCount: allSlides.length,
         customSlidesCount: customAdSlides.length,
         isAdModeActive,
         adSlideDurationSeconds,
+        senderClientId: LOCAL_CLIENT_ID,
+        mutationAt,
         updatedAt: Date.now()
       });
     }
@@ -6244,6 +6289,9 @@ function onAdModeToggled(payload) {
 }
 
 async function onAdSlidesUpdated(payload) {
+  if (payload && payload.senderClientId && payload.senderClientId === LOCAL_CLIENT_ID) {
+    return;
+  }
   onAdModeToggled(payload);
   let effectivePayload = payload;
   if (effectivePayload && effectivePayload.slidesSyncRequired && !Array.isArray(effectivePayload.slides)) {
@@ -6285,7 +6333,11 @@ async function onAdSlidesUpdated(payload) {
         } catch (_) {}
       }
     }
-  } else {
+  } else if (
+    (!effectivePayload || !effectivePayload.slidesSyncRequired) &&
+    (!effectivePayload || effectivePayload.slidesCount !== 0) &&
+    (Date.now() - lastLocalAdSlidesMutationMs) >= 8000
+  ) {
     if (!customAdSlides || customAdSlides.length === 0) {
       customAdSlides = await idbAdStorage.loadSlides();
       if (!customAdSlides || customAdSlides.length === 0) {
@@ -6463,8 +6515,13 @@ function initHostAdSettings() {
 
 // 10. Initial Load from IndexedDB
 async function loadAdSlidesAndInit() {
+  const startMutationMs = lastLocalAdSlidesMutationMs;
   try {
-    customAdSlides = await idbAdStorage.loadSlides();
+    const loadedSlides = await idbAdStorage.loadSlides();
+    if (lastLocalAdSlidesMutationMs !== startMutationMs) {
+      return;
+    }
+    customAdSlides = loadedSlides;
     if (!customAdSlides || customAdSlides.length === 0) {
       try {
         const fallback = safeStorage.getItem('bar_trivia_custom_ad_slides');
@@ -6472,6 +6529,9 @@ async function loadAdSlidesAndInit() {
       } catch (_) {}
     }
   } catch (e) {
+    if (lastLocalAdSlidesMutationMs !== startMutationMs) {
+      return;
+    }
     console.warn('Could not load ad slides:', e);
     try {
       const fallback = safeStorage.getItem('bar_trivia_custom_ad_slides');

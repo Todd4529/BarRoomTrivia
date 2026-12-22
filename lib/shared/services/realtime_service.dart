@@ -146,6 +146,8 @@ class RealtimeService {
           onAdModeToggledBroadcast(data);
         } else if (event == 'ad_slides_updated' && onAdSlidesUpdatedBroadcast != null) {
           onAdSlidesUpdatedBroadcast(data);
+        } else if (event == 'ad_slide_chunk' && onAdSlidesUpdatedBroadcast != null) {
+          onAdSlidesUpdatedBroadcast({...data, 'event': 'ad_slide_chunk'});
         } else if ((event == 'sound_toggled' || event == 'sound_effects_toggled') && onSoundEffectsToggledBroadcast != null) {
           onSoundEffectsToggledBroadcast(data);
         } else if (event == 'request_state_sync' && onRequestStateSyncBroadcast != null) {
@@ -354,6 +356,15 @@ class RealtimeService {
               if (!matchesRoom(payload)) return;
               if (onAdSlidesUpdatedBroadcast != null) {
                 onAdSlidesUpdatedBroadcast(payload);
+              }
+            },
+          )
+          .onBroadcast(
+            event: 'ad_slide_chunk',
+            callback: (payload) {
+              if (!matchesRoom(payload)) return;
+              if (onAdSlidesUpdatedBroadcast != null) {
+                onAdSlidesUpdatedBroadcast({...payload, 'event': 'ad_slide_chunk'});
               }
             },
           )
