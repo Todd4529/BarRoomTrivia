@@ -1,0 +1,16 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.barroomstrivia.myapp",
+      "sha256_cert_fingerprints": [
+        "E7:75:EF:00:16:D5:C6:D0:79:8E:7D:DC:B7:C4:54:CC:0E:90:1B:78:02:A1:63:20:8E:8C:F9:E2:4E:C2:A1:A6",
+        "85:A4:C7:47:A3:74:04:30:78:95:68:73:C9:AD:C2:6D:AC:9B:B1:81:C3:33:6B:D4:40:5C:95:12:5C:21:0E:7E",
+        "E8:54:1C:EE:D5:78:FE:7E:D3:26:07:C8:B8:AC:5E:30:0E:C9:19:7F:3B:D7:F5:53:65:C0:64:0C:34:43:89:C4"
+      ]
+    }
+  }
+]
