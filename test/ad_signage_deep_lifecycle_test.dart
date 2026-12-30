@@ -377,5 +377,68 @@ void main() {
         reason: 'Host ad mode toggle must broadcast to the active session room code rather than a hardcoded string',
       );
     });
+
+    test('Web Host & TV display custom ads reliably when paused and between rounds without polling resets or wiping', () {
+      final js = File('src/main.js').readAsStringSync();
+
+      // Immediate pause ad display when ad mode or custom ads are active
+      expect(js.contains('const isPausedAd = isPaused && (isAdModeActive || hasCustomAds || isPauseTimeoutAdActive);'), isTrue);
+
+      // Remote pause sets lastLocalPauseEpochMs so stale polling does not immediately unpause TV
+      expect(js.contains('const wasAlreadyPaused = (currentGameState === \'PAUSED\');'), isTrue);
+      expect(js.contains('syncTvSignageDisplay(!wasAlreadyPaused);'), isTrue);
+
+      // Polling does not restart rotation every 2.5s while paused or in round_summary
+      expect(js.contains('syncTvSignageDisplay(!wasTimeoutAlreadyActive);'), isTrue);
+      expect(js.contains('if (!wasAlreadyInThisRoundSummary) {'), isTrue);
+      expect(js.contains('syncTvSignageDisplay(false);'), isTrue);
+
+      // Host protects saved local custom ads from being wiped by empty DB rows on new rooms
+      expect(js.contains('Never let an empty DB array on a newly paired room wipe the Host\'s saved custom ads'), isTrue);
+
+      // Host re-broadcasts custom ads on request_state_sync & QR pairing
+      expect(js.contains('lastHostAdStateSyncReplyMs'), isTrue);
+      expect(js.contains('setTimeout(() => broadcastAdSlidesUpdated(), 1800);'), isTrue);
+
+      // Empty DB fallback does not clobber already-received chunked custom slides
+      expect(js.contains('if (data.ad_slides.length > 0 || !effectivePayload.customSlidesCount)'), isTrue);
+    });
+
+    test('Flutter TV protects ad mode from missing DB columns, shows custom ads on pause, starts at Slide 0 after Top 3 overlay, and caches ads locally', () {
+      final tvDart = File('lib/tv/views/tv_display_view.dart').readAsStringSync();
+      final rtDart = File('lib/shared/services/realtime_service.dart').readAsStringSync();
+
+      // Never overwrite _isAdSignageModeActive to false when column is absent/null in Supabase row
+      expect(tvDart.contains("if (res.containsKey('is_ad_mode_active') && res['is_ad_mode_active'] != null)"), isTrue);
+
+      // Pause immediately displays signage if custom ads are loaded
+      expect(tvDart.contains('(_isGamePaused && _customAdSlides.isNotEmpty) ||'), isTrue);
+
+      // Ad timer does not advance slides hidden behind Top 3 Winners overlay or pause wait screen
+      expect(tvDart.contains('final isCoveredByOverlay = _showRoundWinnersOverlay || (_isGamePaused && !_isSignageDisplayActive);'), isTrue);
+      expect(tvDart.contains('if (canRotate && !_isPreGameCountdown && !isCoveredByOverlay)'), isTrue);
+
+      // Local caching of custom ad slides on TV
+      expect(tvDart.contains('tv_cached_custom_ad_slides'), isTrue);
+      expect(tvDart.contains('void _persistCustomAdSlidesLocally('), isTrue);
+
+      // Empty DB fallback does not wipe chunked custom ads
+      expect(tvDart.contains('final bool isStaleEmptyDbFallback = payload[\'slidesSyncRequired\'] == true &&'), isTrue);
+
+      // Clock skew normalization covers paused_at timestamps
+      expect(rtDart.contains("'paused_at_epoch_ms'"), isTrue);
+      expect(rtDart.contains('onGamePausedBroadcast(normalizeClockSkew(payload));'), isTrue);
+    });
+
+    test('Production catch-up migration adds all required ad signage and pause sync columns', () {
+      final sqlFile = File('supabase/migrations/20261230_apply_missing_ad_and_session_columns.sql');
+      expect(sqlFile.existsSync(), isTrue);
+      final sql = sqlFile.readAsStringSync();
+      expect(sql.contains('ADD COLUMN IF NOT EXISTS is_ad_mode_active BOOLEAN DEFAULT false'), isTrue);
+      expect(sql.contains('ADD COLUMN IF NOT EXISTS ad_slide_duration_seconds INT DEFAULT 20'), isTrue);
+      expect(sql.contains("ADD COLUMN IF NOT EXISTS ad_slides JSONB DEFAULT '[]'::jsonb"), isTrue);
+      expect(sql.contains('ADD COLUMN IF NOT EXISTS paused_at TIMESTAMPTZ'), isTrue);
+      expect(sql.contains("NOTIFY pgrst, 'reload schema';"), isTrue);
+    });
   });
 }

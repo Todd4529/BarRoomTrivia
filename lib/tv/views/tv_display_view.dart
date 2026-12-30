@@ -79,6 +79,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
   String? _incomingAdBatchId;
   int _incomingAdBatchTotal = 0;
   final Map<int, Map<String, dynamic>> _incomingAdChunks = {};
+  int _lastLocalCustomAdSyncMs = 0;
 
   ValueKey<String> _currentAdSlideKey() {
     final entries = _buildAdRotationEntries();
@@ -140,6 +141,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
 
   bool get _isSignageDisplayActive =>
       (_isGamePaused && (_isAdSignageModeActive || _isPauseTimeoutAdActive)) ||
+      (_isGamePaused && _customAdSlides.isNotEmpty) ||
       _isInterRoundPhase ||
       ((_isAdSignageModeActive || _customAdSlides.isNotEmpty) &&
           !_isGameActive &&
@@ -212,8 +214,59 @@ class _TvDisplayViewState extends State<TvDisplayView> {
       if (mounted) setState(() => _isSoundEffectsEnabled = savedSound);
       SoundService.isSoundEffectsEnabled = savedSound;
     }
+    final savedAdMode = prefs.getBool('tv_cached_ad_mode_active');
+    if (savedAdMode != null && mounted) {
+      setState(() => _isAdSignageModeActive = savedAdMode);
+    }
+    final savedAdDur = prefs.getInt('tv_cached_ad_duration_seconds');
+    if (savedAdDur != null && savedAdDur > 0 && mounted) {
+      setState(() => _adSlideDurationSeconds = savedAdDur);
+    }
+    if (_customAdSlides.isEmpty) {
+      final cachedSlidesJson = prefs.getString('tv_cached_custom_ad_slides');
+      if (cachedSlidesJson != null && cachedSlidesJson.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(cachedSlidesJson);
+          if (decoded is List && decoded.isNotEmpty) {
+            final parsed = <Map<String, dynamic>>[];
+            for (final item in decoded) {
+              if (item is Map) parsed.add(Map<String, dynamic>.from(item));
+            }
+            if (parsed.isNotEmpty && mounted) {
+              setState(() {
+                _customAdSlides = parsed;
+                _adSlideIndex = 0;
+              });
+              _lastLocalCustomAdSyncMs = DateTime.now().millisecondsSinceEpoch;
+              _startAdSlideTimer();
+            }
+          }
+        } catch (_) {}
+      }
+    }
     // Purge any legacy local URL saved in SharedPreferences so it never overrides the public GitHub site
     await prefs.remove('player_base_url');
+  }
+
+  void _persistCustomAdSlidesLocally(List<Map<String, dynamic>> slides) {
+    SharedPreferences.getInstance().then((prefs) {
+      if (slides.isEmpty) {
+        prefs.remove('tv_cached_custom_ad_slides');
+      } else {
+        try {
+          prefs.setString('tv_cached_custom_ad_slides', jsonEncode(slides));
+        } catch (_) {}
+      }
+    }).catchError((_) {});
+  }
+
+  void _persistAdModeLocally(bool active, [int? durationSeconds]) {
+    SharedPreferences.getInstance().then((prefs) {
+      prefs.setBool('tv_cached_ad_mode_active', active);
+      if (durationSeconds != null && durationSeconds > 0) {
+        prefs.setInt('tv_cached_ad_duration_seconds', durationSeconds);
+      }
+    }).catchError((_) {});
   }
 
   String _getPlayUrl() {
@@ -261,7 +314,8 @@ class _TvDisplayViewState extends State<TvDisplayView> {
     _adSlideTimer = Timer(Duration(seconds: dur), () {
       if (!mounted) return;
       final canRotate = ((!_isGameActive || _isGamePaused) && !_isPreGameCountdown && !_isResumeCountdownActive) || _isInterRoundPhase;
-      if (canRotate && !_isPreGameCountdown) {
+      final isCoveredByOverlay = _showRoundWinnersOverlay || (_isGamePaused && !_isSignageDisplayActive);
+      if (canRotate && !_isPreGameCountdown && !isCoveredByOverlay) {
         setState(() {
           final count = _totalAdSlides;
           _adSlideIndex = count > 0 ? (_adSlideIndex + 1) % count : 0;
@@ -365,15 +419,18 @@ class _TvDisplayViewState extends State<TvDisplayView> {
             }).catchError((_) {});
             _subscribeToCurrentRoomRealtime();
           }
-          final isAdMode = res['is_ad_mode_active'] == true;
-          if (_isAdSignageModeActive != isAdMode) {
-            setState(() {
-              _isAdSignageModeActive = isAdMode;
-              if (isAdMode) {
-                _adSlideIndex = 0;
-              }
-            });
-            _startAdSlideTimer();
+          if (res.containsKey('is_ad_mode_active') && res['is_ad_mode_active'] != null) {
+            final isAdMode = res['is_ad_mode_active'] == true;
+            if (_isAdSignageModeActive != isAdMode) {
+              setState(() {
+                _isAdSignageModeActive = isAdMode;
+                if (isAdMode) {
+                  _adSlideIndex = 0;
+                }
+              });
+              _persistAdModeLocally(isAdMode);
+              _startAdSlideTimer();
+            }
           }
           if (res.containsKey('ad_slide_duration_seconds') || res.containsKey('adSlideDurationSeconds')) {
             final rawDur = res['ad_slide_duration_seconds'] ?? res['adSlideDurationSeconds'];
@@ -382,6 +439,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
               setState(() {
                 _adSlideDurationSeconds = dur;
               });
+              _persistAdModeLocally(_isAdSignageModeActive, dur);
               _startAdSlideTimer();
             }
           }
@@ -391,11 +449,15 @@ class _TvDisplayViewState extends State<TvDisplayView> {
             for (final s in rawSlides) {
               if (s is Map) parsedSlides.add(Map<String, dynamic>.from(s));
             }
-            if (!_areSlidesEqual(_customAdSlides, parsedSlides)) {
+            final withinSyncGrace = _customAdSlides.isNotEmpty &&
+                parsedSlides.isEmpty &&
+                (DateTime.now().millisecondsSinceEpoch - _lastLocalCustomAdSyncMs) < 30000;
+            if (!withinSyncGrace && !_areSlidesEqual(_customAdSlides, parsedSlides)) {
               setState(() {
                 _customAdSlides = parsedSlides;
                 _adSlideIndex = 0;
               });
+              _persistCustomAdSlidesLocally(parsedSlides);
               _startAdSlideTimer();
             }
           }
@@ -417,32 +479,35 @@ class _TvDisplayViewState extends State<TvDisplayView> {
             _preGameTimer?.cancel();
             _resumeTimer?.cancel();
             _pauseAdTimeoutTimer?.cancel();
-            final pausedAtEpochMs = (res['paused_at_epoch_ms'] as num?)?.toInt() ??
+            _adSlideTimer?.cancel();
+            final rawPausedAtMs = (res['paused_at_epoch_ms'] as num?)?.toInt() ??
                 (res['paused_at'] != null ? DateTime.tryParse(res['paused_at'].toString())?.millisecondsSinceEpoch : null) ??
-                (res['updated_at'] != null ? DateTime.tryParse(res['updated_at'].toString())?.millisecondsSinceEpoch : null) ??
-                DateTime.now().millisecondsSinceEpoch;
+                (res['updated_at'] != null ? DateTime.tryParse(res['updated_at'].toString())?.millisecondsSinceEpoch : null);
             final now = DateTime.now().millisecondsSinceEpoch;
-            final elapsedMs = now - pausedAtEpochMs;
+            final pausedAtEpochMs = rawPausedAtMs != null ? (rawPausedAtMs + clockSkewMs) : now;
+            final elapsedMs = max(0, now - pausedAtEpochMs);
             final remMs = (20000 - elapsedMs).clamp(0, 20000);
 
             setState(() {
               _isGamePaused = true;
               _isResumeCountdownActive = false;
               _isPauseTimeoutAdActive = elapsedMs >= 20000;
+              _adSlideIndex = 0;
             });
 
-            if (!_isPauseTimeoutAdActive) {
+            if (_isSignageDisplayActive) {
+              _startAdSlideTimer();
+            } else if (!_isPauseTimeoutAdActive) {
               _pauseAdTimeoutTimer = Timer(Duration(milliseconds: remMs), () {
                 if (mounted && _isGamePaused) {
                   setState(() {
                     _isPauseTimeoutAdActive = true;
+                    _adSlideIndex = 0;
                   });
                   _startAdSlideTimer();
                 }
               });
             }
-
-            _startAdSlideTimer();
           } else if (status == 'resuming' && _isGamePaused) {
             _pauseAdTimeoutTimer?.cancel();
             setState(() {
@@ -556,6 +621,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
               _isInterRoundPhase = true;
               _interRoundSecondsRemaining = remSec;
               _currentRound = nextR;
+              _adSlideIndex = 0;
             });
 
             _interRoundCountdownTimer?.cancel();
@@ -816,31 +882,34 @@ class _TvDisplayViewState extends State<TvDisplayView> {
           _resumeTimer?.cancel();
           _interQuestionTimer?.cancel();
           _pauseAdTimeoutTimer?.cancel();
+          _adSlideTimer?.cancel();
 
           final pausedAtEpochMs = (payload['paused_at_epoch_ms'] as num?)?.toInt() ??
               (payload['paused_at'] as num?)?.toInt() ??
               now;
-          final elapsedMs = now - pausedAtEpochMs;
+          final elapsedMs = max(0, now - pausedAtEpochMs);
           final remainingMsUntilAd = (20000 - elapsedMs).clamp(0, 20000);
 
           setState(() {
             _isGamePaused = true;
             _isResumeCountdownActive = false;
             _isPauseTimeoutAdActive = elapsedMs >= 20000;
+            _adSlideIndex = 0;
           });
 
-          if (!_isPauseTimeoutAdActive) {
+          if (_isSignageDisplayActive) {
+            _startAdSlideTimer();
+          } else if (!_isPauseTimeoutAdActive) {
             _pauseAdTimeoutTimer = Timer(Duration(milliseconds: remainingMsUntilAd), () {
               if (mounted && _isGamePaused) {
                 setState(() {
                   _isPauseTimeoutAdActive = true;
+                  _adSlideIndex = 0;
                 });
                 _startAdSlideTimer();
               }
             });
           }
-
-          _startAdSlideTimer();
         }
       },
       onGameResumingBroadcast: (payload) {
@@ -1000,6 +1069,7 @@ class _TvDisplayViewState extends State<TvDisplayView> {
             _top3Winners = parsed;
             if (!wasAlreadyInInterRound) {
               _showRoundWinnersOverlay = parsed.isNotEmpty;
+              _adSlideIndex = 0;
             }
             _currentRound = nextR;
           });
@@ -1008,18 +1078,27 @@ class _TvDisplayViewState extends State<TvDisplayView> {
             SoundService.playSound('fanfare');
           }
 
-          // Display the Top 3 Winners overlay for 20 seconds, then dismiss it
-          // so the ad signage is displayed uncovered for the rest of the intermission
+          // Display the Top 3 Winners overlay, then dismiss it and start ad rotation from Slide 0
+          // so user-uploaded ads always display first and never tick away hidden behind the overlay.
           if (!wasAlreadyInInterRound) {
             _roundWinnersOverlayTimer?.cancel();
-            final winnerDisplaySec = effectiveRemSec > 20 ? 20 : effectiveRemSec;
-            _roundWinnersOverlayTimer = Timer(Duration(seconds: winnerDisplaySec), () {
-              if (mounted && _showRoundWinnersOverlay) {
-                setState(() {
-                  _showRoundWinnersOverlay = false;
-                });
-              }
-            });
+            if (_showRoundWinnersOverlay) {
+              _adSlideTimer?.cancel();
+              final winnerDisplaySec = effectiveRemSec <= 30
+                  ? min(15, max(5, effectiveRemSec ~/ 2))
+                  : (effectiveRemSec > 20 ? 20 : effectiveRemSec);
+              _roundWinnersOverlayTimer = Timer(Duration(seconds: winnerDisplaySec), () {
+                if (mounted && _showRoundWinnersOverlay) {
+                  setState(() {
+                    _showRoundWinnersOverlay = false;
+                    _adSlideIndex = 0;
+                  });
+                  _startAdSlideTimer();
+                }
+              });
+            } else {
+              _startAdSlideTimer();
+            }
           }
 
           // Maintain countdown timer for the entire intermission time (e.g. 2 minutes)
@@ -1050,7 +1129,9 @@ class _TvDisplayViewState extends State<TvDisplayView> {
               _startPreGameTimer();
             }
           });
-          _startAdSlideTimer();
+          if (!_showRoundWinnersOverlay && _adSlideTimer == null) {
+            _startAdSlideTimer();
+          }
         }
       },
       onLeaderboardUpdatedBroadcast: (payload) {
@@ -1180,16 +1261,39 @@ class _TvDisplayViewState extends State<TvDisplayView> {
         if (!mounted) return;
         final active = payload['isAdModeActive'] == true ||
             payload['is_ad_mode_active'] == true;
+        int? updatedDur;
         if (payload['adSlideDurationSeconds'] != null || payload['ad_slide_duration_seconds'] != null) {
           final dur = int.tryParse((payload['adSlideDurationSeconds'] ?? payload['ad_slide_duration_seconds']).toString());
-          if (dur != null && dur > 0) _adSlideDurationSeconds = dur;
+          if (dur != null && dur > 0) {
+            _adSlideDurationSeconds = dur;
+            updatedDur = dur;
+          }
+        }
+        List<Map<String, dynamic>>? incomingSlides;
+        if (payload['slides'] is List && (payload['slides'] as List).isNotEmpty) {
+          final parsed = <Map<String, dynamic>>[];
+          for (final s in (payload['slides'] as List)) {
+            if (s is Map) parsed.add(Map<String, dynamic>.from(s));
+          }
+          if (parsed.isNotEmpty && !_areSlidesEqual(_customAdSlides, parsed)) {
+            incomingSlides = parsed;
+          }
         }
         setState(() {
+          if (incomingSlides != null) {
+            _customAdSlides = incomingSlides;
+            _adSlideIndex = 0;
+          }
           if (active && !_isAdSignageModeActive) {
             _adSlideIndex = 0;
           }
           _isAdSignageModeActive = active;
         });
+        _persistAdModeLocally(active, updatedDur);
+        if (incomingSlides != null) {
+          _lastLocalCustomAdSyncMs = DateTime.now().millisecondsSinceEpoch;
+          _persistCustomAdSlidesLocally(incomingSlides);
+        }
         _startAdSlideTimer();
       },
       onAdSlidesUpdatedBroadcast: (payload) async {
@@ -1277,8 +1381,13 @@ class _TvDisplayViewState extends State<TvDisplayView> {
           for (final s in rawSlides) {
             if (s is Map) parsed.add(Map<String, dynamic>.from(s));
           }
+          final expectedCustomCount = (payload['customSlidesCount'] as num?)?.toInt() ?? 0;
+          final bool isStaleEmptyDbFallback = payload['slidesSyncRequired'] == true &&
+              parsed.isEmpty &&
+              expectedCustomCount > 0 &&
+              _customAdSlides.isNotEmpty;
           final bool newAdActive = payload['isAdModeActive'] == true || payload['is_ad_mode_active'] == true;
-          final bool slidesChanged = !_areSlidesEqual(_customAdSlides, parsed);
+          final bool slidesChanged = !isStaleEmptyDbFallback && !_areSlidesEqual(_customAdSlides, parsed);
           final bool modeChanged = _isAdSignageModeActive != newAdActive;
 
           if (slidesChanged || modeChanged || durChanged) {
@@ -1294,10 +1403,31 @@ class _TvDisplayViewState extends State<TvDisplayView> {
                 _isAdSignageModeActive = newAdActive;
               }
             });
+            if (slidesChanged) {
+              _lastLocalCustomAdSyncMs = DateTime.now().millisecondsSinceEpoch;
+              _persistCustomAdSlidesLocally(parsed);
+            }
+            if (modeChanged || durChanged) {
+              _persistAdModeLocally(newAdActive, _adSlideDurationSeconds);
+            }
             _startAdSlideTimer();
           }
-        } else if (durChanged) {
-          _startAdSlideTimer();
+        } else {
+          final hasModeField = payload.containsKey('isAdModeActive') || payload.containsKey('is_ad_mode_active');
+          final bool newAdActive = payload['isAdModeActive'] == true || payload['is_ad_mode_active'] == true;
+          final bool modeChanged = hasModeField && _isAdSignageModeActive != newAdActive;
+          if (modeChanged || durChanged) {
+            setState(() {
+              if (modeChanged) {
+                if (newAdActive && !_isAdSignageModeActive) {
+                  _adSlideIndex = 0;
+                }
+                _isAdSignageModeActive = newAdActive;
+              }
+            });
+            _persistAdModeLocally(_isAdSignageModeActive, _adSlideDurationSeconds);
+            _startAdSlideTimer();
+          }
         }
       },
       onSoundEffectsToggledBroadcast: (payload) {
@@ -1659,7 +1789,8 @@ class _TvDisplayViewState extends State<TvDisplayView> {
       _interRoundSecondsRemaining = interRoundSec;
       _interQuestionSecondsRemaining = 0;
       _top3Winners = winners;
-      _showRoundWinnersOverlay = true;
+      _showRoundWinnersOverlay = winners.isNotEmpty;
+      _adSlideIndex = 0;
       _questionIndex = 0;
       _currentRound = nextRound;
       _activeGenre = nextGenre;
@@ -1693,17 +1824,24 @@ class _TvDisplayViewState extends State<TvDisplayView> {
       }, onConflict: 'room_code');
     } catch (_) {}
 
-    // Display Top 3 Winners overlay for 20 seconds, then dismiss so ad signage displays uncovered
+    // Display Top 3 Winners overlay for 20 seconds, then dismiss and start ad signage from Slide 0
     final delaySec = interRoundSec;
     final winnerDisplaySec = delaySec > 20 ? 20 : delaySec;
     _roundWinnersOverlayTimer?.cancel();
-    _roundWinnersOverlayTimer = Timer(Duration(seconds: winnerDisplaySec), () {
-      if (mounted && _showRoundWinnersOverlay) {
-        setState(() {
-          _showRoundWinnersOverlay = false;
-        });
-      }
-    });
+    if (_showRoundWinnersOverlay) {
+      _adSlideTimer?.cancel();
+      _roundWinnersOverlayTimer = Timer(Duration(seconds: winnerDisplaySec), () {
+        if (mounted && _showRoundWinnersOverlay) {
+          setState(() {
+            _showRoundWinnersOverlay = false;
+            _adSlideIndex = 0;
+          });
+          _startAdSlideTimer();
+        }
+      });
+    } else {
+      _startAdSlideTimer();
+    }
 
     // Run the full intermission countdown between rounds (e.g. 2 minutes / 120s) displaying ad signage with active timer
     _interRoundCountdownTimer?.cancel();
@@ -1733,7 +1871,6 @@ class _TvDisplayViewState extends State<TvDisplayView> {
         _startPreGameTimer();
       }
     });
-    _startAdSlideTimer();
   }
 
   void _advanceNextQuestionAutonomously() async {

@@ -45,6 +45,8 @@ class RealtimeService {
     'nextQuestionStartsAtEpochMs',
     'next_round_starts_at_epoch_ms',
     'nextRoundStartsAtEpochMs',
+    'paused_at_epoch_ms',
+    'paused_at',
   ];
 
   /// Re-bases absolute deadlines from the sender's clock onto this device's clock.
@@ -250,7 +252,7 @@ class RealtimeService {
             callback: (payload) {
               if (!matchesRoom(payload)) return;
               if (onGamePausedBroadcast != null) {
-                onGamePausedBroadcast(payload);
+                onGamePausedBroadcast(normalizeClockSkew(payload));
               }
             },
           )
@@ -1017,7 +1019,7 @@ class RealtimeService {
           .eq('room_code', norm)
           .select('room_code')
           .then((res) {
-        if (res is List && res.isEmpty) {
+        if (res.isEmpty) {
           SupabaseConfig.client.from('game_sessions').upsert({
             'room_code': norm,
             ...updateFields,
